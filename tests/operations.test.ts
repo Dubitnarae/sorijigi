@@ -252,6 +252,41 @@ test('방송: 송출 버스가 없으면 알려 주고, 있으면 크기를 본�
   expect(options(await press('broadcast'))).toEqual([[['/bus/16/mix/on', true]]])
 })
 
+test('방송: 스테레오로 짝지은 버스는 한 카드로 같이 움직이고 같이 되돌린다', async () => {
+  await strip('bus/11', { kind: '방송 송출' })
+  await strip('bus/12', { kind: '방송 송출' })
+  await play('normal')
+  // 짝짓지 않았으면 따로따로
+  expect(options(await press('quiet', '방송'))).toHaveLength(2)
+
+  sim.set('/config/buslink/11-12', true)
+  await play('normal', 100)
+  const pair = (v: number) => [
+    ['/bus/11/mix/fader', near(v)],
+    ['/bus/12/mix/fader', near(v)],
+  ]
+  const item = await press('broadcast')
+  expect(item.proposal!.options.map((o) => o.title)).toEqual([
+    '방송 전체(버스 11·12) 올리기',
+    '방송 전체(버스 11·12) 내리기',
+  ])
+  expect(options(item)).toEqual([pair(2), pair(-2)])
+  expect((await pc.call('applyProposal', item.id, 1, false)).value.ok).toBe(true)
+  for (const n of [11, 12]) expect(sim.get(`/bus/${n}/mix/fader`)).toBeCloseTo(-2, 1)
+  const { log } = pc.seen.chat.items.at(-1)!.proposal!
+  expect((await pc.call('undo', log)).value).toMatchObject({ ok: true })
+  for (const n of [11, 12]) expect(sim.get(`/bus/${n}/mix/fader`)).toBeCloseTo(0, 1)
+
+  for (const n of [11, 12]) sim.set(`/bus/${n}/mix/on`, false)
+  await play('normal', 100)
+  expect(options(await press('broadcast'))).toEqual([
+    [
+      ['/bus/11/mix/on', true],
+      ['/bus/12/mix/on', true],
+    ],
+  ])
+})
+
 test('보호한 채널은 카드로 만들지 않고 이유를 알리며, 이상한 요청은 거절한다', async () => {
   await strip('ch/04', { protected: true })
   await play('normal')

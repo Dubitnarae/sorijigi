@@ -219,6 +219,14 @@ export async function startSim(port = 10023): Promise<Sim> {
     if (typeof v !== typeof current.v) return
     values.set(address, { t: current.t, v } as OscArg)
     notify(address, key(from)) // 보낸 쪽에는 알리지 않는다
+    // 스테레오로 짝지은 버스는 한쪽을 바꾸면 다른 쪽도 따라간다
+    const [, bus, leaf] = address.match(/^\/bus\/(\d\d)\/mix\/(fader|on)$/) ?? []
+    const left = Number(bus) - ((Number(bus) + 1) % 2)
+    if (bus && sim.get(`/config/buslink/${left}-${left + 1}`)) {
+      const pair = `/bus/${two(Number(bus) === left ? left + 1 : left)}/mix/${leaf}`
+      values.set(pair, values.get(address)!)
+      notify(pair)
+    }
   })
 
   sock.bind(port, '127.0.0.1')

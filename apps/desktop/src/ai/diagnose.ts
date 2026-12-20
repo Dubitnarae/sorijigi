@@ -51,7 +51,7 @@ export async function diagnose(
 
   const used = usedStrips(c.real, c.strips, false)
   const channels = used.filter((s) => s.id.startsWith('ch'))
-  const number = (id: string) => Number(id.slice(3))
+  const number = (id: string) => Number(id.split('/')[1])
   const active = (id: string) => !mutedBy(values, number(id)).length && !meter(id)?.noSignal
   /** 페이더를 지난 뒤의 크기 어림 */
   const loudness = (id: string) => (meter(id)?.average ?? QUIET_DB) + num(fader(id))
@@ -426,46 +426,66 @@ export async function diagnose(
       return {
         text: '방송으로 나가는 버스가 정해져 있지 않습니다. 관리자가 채널 맵의 버스에서 쓰임새를 “방송 송출”로 골라 주면 진단할 수 있습니다. 우선 방송 PC(OBS)의 입력 레벨을 확인해 주세요.',
       }
+    // 스테레오로 짝지은 왼쪽·오른쪽은 한 카드로 묶는다
+    const groups: string[][] = []
+    for (const { id } of out) {
+      const left = `bus/${two(number(id) - 1)}`
+      const last = groups.at(-1)
+      if (
+        id.startsWith('bus') &&
+        last?.[0] === left &&
+        values[`/config/buslink/${number(id) - 1}-${number(id)}`] === true
+      )
+        last.push(id)
+      else groups.push([id])
+    }
+    const SAYS = {
+      off: '꺼져 있습니다.',
+      silent: '나가는 소리가 없습니다. 이 버스로 보내는 채널들의 센드와 뮤트를 확인해 주세요.',
+      loud: '너무 큽니다.',
+      low: '작습니다.',
+      fine: '믹서에서는 알맞은 크기입니다. 방송 PC(OBS)의 입력 레벨과 음소거를 먼저 확인해 주세요.',
+    }
+    const stateOf = (id: string): keyof typeof SAYS => {
+      const level = meter(id)
+      if (values[`/${id}/mix/on`] === false) return 'off'
+      if (level?.noSignal && num(fader(id)) > QUIET_DB) return 'silent'
+      if (level?.clips || (level?.peak ?? -20) > -3) return 'loud'
+      return (level?.average ?? -20) < -35 ? 'low' : 'fine'
+    }
     const lines: string[] = []
     const drafts: Draft[] = []
-    for (const { id } of out) {
-      const level = meter(id)
-      const now = num(fader(id))
-      if (values[`/${id}/mix/on`] === false) {
-        lines.push(`${name(id)}: 꺼져 있습니다.`)
+    for (const ids of groups) {
+      const states = ids.map(stateOf)
+      const all = ids.length > 1 ? `방송 전체(버스 ${ids.map(number).join('·')})` : name(ids[0])
+      if (states.every((s) => s === states[0])) lines.push(`${all}: ${SAYS[states[0]]}`)
+      else ids.forEach((id, i) => lines.push(`${name(id)}: ${SAYS[states[i]]}`))
+      if (states.includes('off')) {
         drafts.push({
-          title: `${name(id)} 켜기`,
+          title: `${all} 켜기`,
           reason: '방송으로 나가는 소리가 꺼져 있습니다.',
           effect: '방송에 소리가 다시 나갑니다.',
-          items: [{ address: `/${id}/mix/on`, value: true }],
+          items: ids.map((id) => ({ address: `/${id}/mix/on`, value: true })),
         })
         continue
       }
-      const tooLoud = !!level?.clips || (level?.peak ?? -20) > -3
-      const tooQuiet = (level?.average ?? -20) < -35
-      if (level?.noSignal && now > QUIET_DB) {
-        lines.push(
-          `${name(id)}: 나가는 소리가 없습니다. 이 버스로 보내는 채널들의 센드와 뮤트를 확인해 주세요.`,
-        )
-        continue
-      }
-      lines.push(
-        `${name(id)}: ${tooLoud ? '너무 큽니다.' : tooQuiet ? '작습니다.' : '믹서에서는 알맞은 크기입니다. 방송 PC(OBS)의 입력 레벨과 음소거를 먼저 확인해 주세요.'}`,
-      )
+      const heard = states.filter((s) => s !== 'silent')
+      if (!heard.length) continue
       const move = (up: boolean) =>
         drafts.push({
-          title: `${name(id)} ${up ? '올리기' : '내리기'}`,
+          title: `${all} ${up ? '올리기' : '내리기'}`,
           reason: up ? '방송 소리가 작을 때 고릅니다.' : '방송 소리가 클 때 고릅니다.',
           effect: `예배당 소리는 그대로이고 방송만 조금 ${up ? '커집니다' : '작아집니다'}.`,
-          items: [
-            {
+          items: ids.map((id) => {
+            const now = num(fader(id))
+            return {
               address: fader(id),
               value: up ? raise(now, by('group', 2)) : now - by('group', 2),
-            },
-          ],
+            }
+          }),
         })
-      if (!tooLoud && symptom !== 'loud') move(true)
-      if (!tooQuiet && symptom !== 'quiet') move(false)
+      if (!heard.includes('loud') && symptom !== 'loud') move(true)
+      if (!heard.every((s) => s === 'low') && symptom !== 'quiet') move(false)
     }
     return answer(lines.join('\n'), drafts)
   }

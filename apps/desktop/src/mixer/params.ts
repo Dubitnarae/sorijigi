@@ -141,6 +141,11 @@ table.set(
   'config/mute',
   range(6).map((n): Leaf => [String(n), onOff]),
 )
+// 스테레오로 짝지은 버스. 짝의 페이더와 뮤트는 믹서가 같이 움직인다
+table.set(
+  'config/buslink',
+  [1, 3, 5, 7, 9, 11, 13, 15].map((n): Leaf => [`${n}-${n + 1}`, onOff]),
+)
 table.set('config/routing', [['routswitch', enumOf(['REC', 'PLAY'])]])
 for (const bank of ['IN', 'PLAY'])
   table.set(
