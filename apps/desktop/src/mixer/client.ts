@@ -1,12 +1,14 @@
 // X32 연결: 전체 읽기(/node), 실시간 반영(/xremote), 끊김 감지와 다시 연결.
-// 이 파일에서 나가는 것은 READS 에 적힌 읽기 명령뿐이다.
+// 쓰기는 write 하나뿐이고 engine 의 ChangeEngine 만 부른다(tests/engine.test.ts 가 지킨다).
 import dgram from 'node:dgram'
 import { EventEmitter } from 'node:events'
 import type { MixerStatus, Value, Values } from '../../../../packages/shared/mixer.ts'
 import { decode, encode, type OscArg, type OscMessage } from './osc.ts'
-import { NODES, parseNode, readLeaf } from './params.ts'
+import { LEAVES, NODES, parseNode, readLeaf, writeLeaf } from './params.ts'
 
 const READS = ['/info', '/node', '/xremote']
+const READ_WAIT_MS = 200
+const READ_TRIES = 4
 const TICK_MS = 50
 const REMOTE_MS = 2000 // 10초가 지나면 구독이 끊긴다. X32-Edit 와 같은 주기
 const ALIVE_MS = 800
@@ -24,7 +26,9 @@ export class X32Client extends EventEmitter<{ status: [MixerStatus]; change: [Va
   readonly port: number
   #sock = dgram.createSocket('udp4')
   #timer: NodeJS.Timeout
+  #closed = false
   #queue: string[] = []
+  #waiters = new Map<string, ((v: Value) => void)[]>()
   #asked = new Map<string, { tries: number; at: number }>()
   #heard = -Infinity
   #remoteAt = -Infinity
@@ -57,14 +61,40 @@ export class X32Client extends EventEmitter<{ status: [MixerStatus]; change: [Va
 
   close() {
     clearInterval(this.#timer)
+    this.#closed = true
     this.#sock.close()
     this.removeAllListeners()
   }
 
   #send(address: string, args: OscArg[] = []) {
-    if (!READS.includes(address)) throw new Error(`읽기 명령이 아님: ${address}`)
+    // 인자 없이 주소만 보내면 값을 묻는 것이다
+    if (!READS.includes(address) && !(LEAVES.has(address) && !args.length))
+      throw new Error(`읽기 명령이 아님: ${address}`)
+    this.#raw(address, args)
+  }
+
+  #raw(address: string, args: OscArg[]) {
+    if (this.#closed) return
     // 랜선이 빠졌을 때의 오류는 무시한다(끊김은 DEAD_MS 로 판단)
     this.#sock.send(encode(address, args), this.port, this.status.host, () => {})
+  }
+
+  /** 값 하나를 믹서에 지금 물어본다. 답이 없으면 오류 */
+  async read(address: string): Promise<Value> {
+    for (let i = 0; i < READ_TRIES; i++) {
+      const value = await new Promise<Value | undefined>((done) => {
+        this.#waiters.set(address, [...(this.#waiters.get(address) ?? []), done])
+        setTimeout(() => done(undefined), READ_WAIT_MS)
+        this.#send(address)
+      })
+      if (value !== undefined) return value
+    }
+    throw new Error('믹서가 답하지 않습니다.')
+  }
+
+  /** ChangeEngine 전용. 믹서는 보낸 쪽에 알려 주지 않으므로 쓴 뒤 read 로 확인해야 한다 */
+  write(address: string, value: Value) {
+    this.#raw(address, [writeLeaf(address, value)])
   }
 
   #setStatus(patch: Partial<MixerStatus>) {
@@ -148,7 +178,11 @@ export class X32Client extends EventEmitter<{ status: [MixerStatus]; change: [Va
       this.#sync()
     } else {
       const value = readLeaf(address, args[0])
-      if (value !== undefined) this.#apply([[address, value]])
+      if (value === undefined) return
+      this.#apply([[address, value]])
+      const waiting = this.#waiters.get(address)
+      this.#waiters.delete(address)
+      for (const done of waiting ?? []) done(value)
     }
   }
 

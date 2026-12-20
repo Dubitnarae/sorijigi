@@ -18,14 +18,86 @@ export type MixerStatus = {
   missing: string[]
 }
 
+export type Role = 'admin' | 'volunteer' | 'reporter'
+export type Who = { name: string; role: Role }
+export type Source = 'manual' | 'proposal' | 'restore'
+export type ChangeItem = { address: string; value: Value }
+/** 변경 이력 한 줄. 되돌리기는 before 로 한다 */
+export type LogEntry = {
+  id: number
+  at: number
+  who: string
+  source: Source
+  reason: string
+  items: { address: string; before: Value; after: Value }[]
+  /** failed: 다시 읽어 보니 원하는 값이 아니었던 변경 */
+  result: 'ok' | 'failed'
+  undone: boolean
+}
+/** confirm: 한 번 더 확인하고 confirmed 로 다시 보내면 된다 */
+export type ChangeResult =
+  { ok: true; entry: LogEntry | null } | { ok: false; need: 'confirm' | 'no'; text: string }
+export type Snapshot = { id: number; at: number; reason: string }
+/** 복원하면 바뀔 항목. blocked 면 이유를 적고 복원에서 뺀다 */
+export type DiffItem = { address: string; from: Value; to: Value; blocked?: string }
+
+export type Limits = Record<
+  'fader' | 'gain' | 'eqGain' | 'send' | 'group' | 'total',
+  [number, number]
+>
+/** [평상시, 예배 모드] dB. total 은 같은 항목의 30초 누적 */
+export const DEFAULT_LIMITS: Limits = {
+  fader: [6, 3],
+  gain: [3, 2],
+  eqGain: [4, 3],
+  send: [3, 2],
+  group: [4, 2],
+  total: [6, 4],
+}
+
+export const KINDS =
+  '설교,사회,보컬,코러스,킥,스네어,탐,심벌,베이스,일렉 기타,어쿠스틱 기타,건반,악기,재생 음원,기타'.split(
+    ',',
+  )
+export const BUS_KINDS = '모니터,방송 송출,녹음,이펙트,스피커,기타'.split(',')
+/** 채널(ch/01)·버스(bus/01)에 사람이 적는 정보 */
+export type StripInfo = {
+  id: string
+  name: string
+  kind: string
+  grp: string
+  place: string
+  protected: boolean
+  memo: string
+}
+
+/** 화면이 부르는 서버 기능 */
+export type Api = {
+  connect: (host: string) => void
+  search: () => MixerInfo[]
+  change: (items: ChangeItem[], confirmed?: boolean) => ChangeResult
+  undo: (id: number, confirmed?: boolean) => ChangeResult
+  history: () => LogEntry[]
+  snapshots: () => Snapshot[]
+  takeSnapshot: (name: string) => void
+  diff: (snapshotId: number) => DiffItem[]
+  restore: (snapshotId: number) => ChangeResult
+  saveStrip: (info: StripInfo) => void
+  saveLimits: (limits: Limits) => void
+  exportAll: () => string
+  importAll: (json: string) => void
+}
+export type Shared = { strips: StripInfo[]; limits: Limits }
+
 /** 서버 → 화면 */
 export type ServerMessage =
   | { t: 'state'; status: MixerStatus | null; values: Values }
   | { t: 'delta'; status?: MixerStatus; values?: Values }
-  | { t: 'found'; mixers: MixerInfo[] }
-  | { t: 'error'; text: string }
+  | { t: 'shared'; shared: Shared }
+  | { t: 'log'; entry: LogEntry }
+  | { t: 'reply'; id: number; value?: unknown; error?: string }
 /** 화면 → 서버 */
-export type ClientMessage = { t: 'connect'; host: string } | { t: 'search' }
+export type ClientMessage = { id: number; name: keyof Api; args: unknown[] }
 
 export const two = (n: number) => String(n).padStart(2, '0')
 export const chan = (n: number) => `/ch/${two(n)}`
@@ -47,3 +119,18 @@ export function headampOf(values: Values, ch: number): number | undefined {
   return typeof user === 'number' && user >= 1 && user <= 128 ? user - 1 : undefined
 }
 export const headamp = (n: number) => `/headamp/${String(n).padStart(3, '0')}`
+
+/** 채널이 소리 나지 않는 이유. 채널 자체 뮤트 말고도 DCA 와 뮤트 그룹이 끌 수 있다 */
+export function mutedBy(values: Values, ch: number): string[] {
+  const at = chan(ch)
+  const out: string[] = []
+  if (values[`${at}/mix/on`] === false) out.push('채널 뮤트')
+  const has = (bits: Value | undefined, n: number) => ((bits as number) >> (n - 1)) & 1
+  for (let d = 1; d <= 8; d++)
+    if (has(values[`${at}/grp/dca`], d) && values[`/dca/${d}/on`] === false)
+      out.push(`DCA ${d} 뮤트`)
+  for (let g = 1; g <= 6; g++)
+    if (has(values[`${at}/grp/mute`], g) && values[`/config/mute/${g}`] === true)
+      out.push(`뮤트 그룹 ${g}`)
+  return out
+}

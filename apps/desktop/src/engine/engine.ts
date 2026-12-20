@@ -1,0 +1,316 @@
+// 변경 엔진: 믹서에 쓰는 유일한 곳. 검사 → 이전 값 저장 → 실행(램프) → 다시 읽어 확인 → 기록
+import { label } from '../../../../packages/shared/labels.ts'
+import type {
+  ChangeItem,
+  ChangeResult,
+  DiffItem,
+  Limits,
+  LogEntry,
+  Snapshot,
+  Source,
+  Value,
+  Values,
+  Who,
+} from '../../../../packages/shared/mixer.ts'
+import type { Db } from '../db/db.ts'
+import type { X32Client } from '../mixer/client.ts'
+import { LEAVES, normalize, ramp, same } from '../mixer/params.ts'
+import { check, kindOf, type Verdict } from './rules.ts'
+
+const TOTAL_WINDOW_MS = 30_000
+const MERGE_MS = 2000 // 페이더를 끄는 동안의 변경은 기록 한 줄로 모은다
+const RAMP_DB = 3
+const RAMP_STEPS = 20
+const RAMP_STEP_MS = 25
+const AUTO_SNAPSHOTS = 50
+
+export type Request = {
+  who: Who
+  source: Source
+  items: ChangeItem[]
+  reason?: string
+  confirmed?: boolean
+  /** 이 값일 때만 바꾼다(그사이 다른 곳에서 바뀌었는지 확인) */
+  expected?: Map<string, Value>
+  /** 이 기록을 되돌리는 변경 */
+  undoes?: number
+}
+type Deps = {
+  db: Db
+  client: () => X32Client | undefined
+  limits: () => Limits
+  isProtected: (address: string) => boolean
+  onLog: (e: LogEntry) => void
+}
+type Item = LogEntry['items'][number]
+
+const refuse = (text: string, need: 'no' | 'confirm' = 'no'): ChangeResult => ({
+  ok: false,
+  need,
+  text,
+})
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+export class ChangeEngine {
+  /** 예배 모드 */
+  service = false
+  #deps: Deps
+  #line: Promise<unknown> = Promise.resolve()
+  /** 주소마다 최근 30초의 변경: 언제, 바뀌기 전 값 */
+  #recent = new Map<string, { at: number; before: Value }[]>()
+
+  constructor(deps: Deps) {
+    this.#deps = deps
+  }
+
+  /** 모든 변경은 들어온 순서대로 하나씩 처리한다 */
+  apply(req: Request): Promise<ChangeResult> {
+    const run = this.#line.then(() =>
+      this.#apply(req).catch((e: Error) => refuse(`바꾸지 못했습니다. ${e.message}`)),
+    )
+    this.#line = run
+    return run
+  }
+
+  async #apply(req: Request): Promise<ChangeResult> {
+    const client = this.#deps.client()
+    if (client?.status.phase !== 'ready') return refuse('믹서와 연결된 뒤에 바꿀 수 있습니다.')
+    const values: Values = Object.fromEntries(client.values)
+
+    const wanted: { address: string; to: Value }[] = []
+    for (const { address, value } of req.items) {
+      const to = normalize(address, value)
+      if (to === undefined || !kindOf(address))
+        return refuse('이 프로그램에서는 바꿀 수 없는 항목입니다.')
+      wanted.push({ address, to })
+    }
+    if (new Set(wanted.map((w) => w.address)).size !== wanted.length)
+      return refuse('같은 항목이 두 번 들어 있습니다.')
+
+    // 화면에 보이는 값이 아니라 믹서의 지금 값을 기준으로 한다
+    const now = await readAll(
+      client,
+      wanted.map((w) => w.address),
+    )
+    let question = ''
+    for (const { address, to } of wanted) {
+      const current = now.get(address)!
+      const expected = req.expected?.get(address)
+      if (expected !== undefined && !same(address, expected, current))
+        question ||= `${label(values, address)} 값이 그사이 다른 곳에서 바뀌었습니다. 덮어쓸까요?`
+      const v = this.verdict(req, address, to, current)
+      if (v?.need === 'no') return refuse(`${label(values, address)}: ${v.text}`)
+      if (v) question ||= `${label(values, address)}: ${v.text}`
+    }
+    if (question && !req.confirmed) return refuse(question, 'confirm')
+
+    const items = wanted
+      .map(({ address, to }) => ({ address, before: now.get(address)!, after: to }))
+      .filter((i) => !same(i.address, i.before, i.after))
+    if (!items.length) {
+      if (req.undoes) this.#markUndone(req.undoes)
+      return { ok: true, entry: null }
+    }
+
+    // 쓰기 전에 남겨야 중간에 꺼져도 이전 값을 알 수 있다
+    const id = this.#record(req, items)
+    for (const i of items) this.#remember(i.address, i.before)
+    const good = await write(client, items).catch(() => false)
+    if (!good)
+      this.#deps.db.sql.prepare("UPDATE change_log SET result = 'failed' WHERE id = ?").run(id)
+    else if (req.undoes) this.#markUndone(req.undoes)
+    const entry = this.entry(id)!
+    this.#deps.onLog(entry)
+    return good
+      ? { ok: true, entry }
+      : refuse('믹서에 값이 제대로 들어갔는지 확인하지 못했습니다. 믹서 화면을 확인해 주세요.')
+  }
+
+  verdict(req: Pick<Request, 'who' | 'source'>, address: string, to: Value, now: Value): Verdict {
+    return check({
+      address,
+      to,
+      now,
+      before: this.#lately(address)[0]?.before ?? now,
+      role: req.who.role,
+      source: req.source,
+      service: this.service,
+      limits: this.#deps.limits(),
+      isProtected: this.#deps.isProtected(address),
+    })
+  }
+
+  #lately(address: string) {
+    return (this.#recent.get(address) ?? []).filter((r) => Date.now() - r.at < TOTAL_WINDOW_MS)
+  }
+  #remember(address: string, before: Value) {
+    this.#recent.set(address, [...this.#lately(address), { at: Date.now(), before }])
+  }
+
+  #record(req: Request, items: Item[]): number {
+    const { sql } = this.#deps.db
+    const last = this.history(1)[0]
+    const merge =
+      req.source === 'manual' &&
+      last?.source === 'manual' &&
+      last.result === 'ok' &&
+      !last.undone &&
+      last.who === req.who.name &&
+      Date.now() - last.at < MERGE_MS &&
+      items.length === 1 &&
+      last.items.length === 1 &&
+      last.items[0].address === items[0].address &&
+      typeof items[0].after === 'number'
+    if (merge) {
+      const joined = [{ ...items[0], before: last.items[0].before }]
+      sql
+        .prepare('UPDATE change_log SET at = ?, items = ? WHERE id = ?')
+        .run(Date.now(), JSON.stringify(joined), last.id)
+      return last.id
+    }
+    const r = sql
+      .prepare('INSERT INTO change_log (at, who, source, reason, items) VALUES (?, ?, ?, ?, ?)')
+      .run(Date.now(), req.who.name, req.source, req.reason ?? '', JSON.stringify(items))
+    return Number(r.lastInsertRowid)
+  }
+
+  #markUndone(id: number) {
+    this.#deps.db.sql.prepare('UPDATE change_log SET undone = 1 WHERE id = ?').run(id)
+    this.#deps.onLog(this.entry(id)!)
+  }
+
+  entry(id: number): LogEntry | undefined {
+    const row = this.#deps.db.sql.prepare('SELECT * FROM change_log WHERE id = ?').get(id)
+    return row && toEntry(row)
+  }
+  history(count = 200): LogEntry[] {
+    return this.#deps.db.sql
+      .prepare('SELECT * FROM change_log ORDER BY id DESC LIMIT ?')
+      .all(count)
+      .map(toEntry)
+  }
+
+  /** 기록 하나를 되돌린다 */
+  async undo(who: Who, id: number, confirmed = false): Promise<ChangeResult> {
+    const e = this.entry(id)
+    if (!e || e.undone) return refuse('이미 되돌린 변경입니다.')
+    return this.apply({
+      who,
+      source: 'restore',
+      reason: '되돌리기',
+      items: e.items.map((i) => ({ address: i.address, value: i.before })),
+      expected: new Map(e.items.map((i) => [i.address, i.after])),
+      confirmed,
+      undoes: id,
+    })
+  }
+
+  /** 지금 상태를 저장한다. 팬텀은 한꺼번에 바꾸면 큰 잡음이 나므로 복원 대상에 넣지 않는다 */
+  takeSnapshot(reason: string, auto = false) {
+    const client = this.#deps.client()
+    if (client?.status.phase !== 'ready') throw new Error('믹서와 연결된 뒤에 저장할 수 있습니다.')
+    const data = [...client.values].filter(([a]) => kindOf(a) && kindOf(a) !== 'phantom')
+    const { sql } = this.#deps.db
+    sql
+      .prepare('INSERT INTO snapshots (at, reason, auto, data) VALUES (?, ?, ?, ?)')
+      .run(Date.now(), reason, auto ? 1 : 0, JSON.stringify(Object.fromEntries(data)))
+    sql
+      .prepare(
+        `DELETE FROM snapshots WHERE auto = 1 AND id NOT IN
+         (SELECT id FROM snapshots WHERE auto = 1 ORDER BY id DESC LIMIT ?)`,
+      )
+      .run(AUTO_SNAPSHOTS)
+  }
+  snapshots(): Snapshot[] {
+    return this.#deps.db.sql
+      .prepare('SELECT id, at, reason FROM snapshots ORDER BY id DESC')
+      .all() as Snapshot[]
+  }
+
+  /** 저장한 상태로 돌리면 무엇이 바뀌는지 */
+  diff(who: Who, snapshotId: number): DiffItem[] {
+    const row = this.#deps.db.sql.prepare('SELECT data FROM snapshots WHERE id = ?').get(snapshotId)
+    if (!row) throw new Error('저장한 상태를 찾을 수 없습니다.')
+    return this.compare(who, JSON.parse(String(row.data)))
+  }
+
+  compare(who: Who, saved: Values): DiffItem[] {
+    const values = this.#deps.client()?.values
+    return Object.entries(saved).flatMap(([address, to]) => {
+      const from = values?.get(address)
+      if (from === undefined || looksSame(address, from, to)) return []
+      const v = this.verdict({ who, source: 'restore' }, address, to, from)
+      return [{ address, from, to, ...(v && { blocked: v.text }) }]
+    })
+  }
+
+  /** 미리 보여 준 차이 가운데 막히지 않은 것을 되돌린다 */
+  restore(who: Who, reason: string, items: DiffItem[]): Promise<ChangeResult> {
+    return this.apply({
+      who,
+      source: 'restore',
+      reason,
+      items: items.filter((i) => !i.blocked).map((i) => ({ address: i.address, value: i.to })),
+    })
+  }
+}
+
+async function readAll(client: X32Client, addresses: string[]) {
+  const out = new Map<string, Value>()
+  for (let i = 0; i < addresses.length; i += 8)
+    await Promise.all(addresses.slice(i, i + 8).map(async (a) => out.set(a, await client.read(a))))
+  return out
+}
+
+/** 끄는 것을 먼저, 켜는 것을 마지막에 해서 바뀌는 동안 큰 소리가 나지 않게 한다 */
+const turn = (i: Item) =>
+  typeof i.after !== 'boolean' ? 1 : i.after === i.address.startsWith('/config/mute') ? 0 : 2
+const isSlow = (i: Item) =>
+  typeof i.after === 'number' &&
+  ['fader', 'group', 'send', 'main', 'gain'].includes(kindOf(i.address)!) &&
+  Math.abs(i.after - (i.before as number)) >= RAMP_DB
+
+/** 다 맞게 들어갔으면 true */
+async function write(client: X32Client, items: Item[]): Promise<boolean> {
+  for (const step of [0, 1, 2]) {
+    const now = items.filter((i) => turn(i) === step)
+    for (const i of now) if (!isSlow(i)) client.write(i.address, i.after)
+    const slow = now.filter(isSlow)
+    const paths = slow.map((i) => ramp(i.address, i.before, i.after, RAMP_STEPS))
+    for (let s = 0; slow.length && s < RAMP_STEPS; s++) {
+      slow.forEach((i, n) => client.write(i.address, paths[n][s]))
+      await sleep(RAMP_STEP_MS)
+    }
+  }
+  // UDP 는 빠질 수 있으므로 다시 읽어 보고, 다르면 한 번만 다시 보낸다
+  let wrong = items
+  for (const retry of [true, false]) {
+    const read = await readAll(
+      client,
+      wrong.map((i) => i.address),
+    )
+    wrong = wrong.filter((i) => !same(i.address, read.get(i.address)!, i.after))
+    if (!wrong.length) return true
+    if (retry) for (const i of wrong) client.write(i.address, i.after)
+  }
+  return false
+}
+
+/** /node 로 읽은 값은 0.1 단위 글자라 같은 값도 조금 달라 보인다. 화면에서 같아 보이면 같다고 본다 */
+function looksSame(address: string, a: Value, b: Value) {
+  if (typeof a !== 'number') return a === b
+  const { format, parse } = LEAVES.get(address)!
+  const [x, y] = [a, b].map((v) => parse(format(v)) as number)
+  return Math.abs(x - y) <= Math.max(0.1, Math.abs(y) * 0.001) + 1e-9
+}
+
+const toEntry = (r: Record<string, unknown>): LogEntry => ({
+  id: r.id as number,
+  at: r.at as number,
+  who: r.who as string,
+  source: r.source as Source,
+  reason: r.reason as string,
+  items: JSON.parse(r.items as string),
+  result: r.result as 'ok' | 'failed',
+  undone: r.undone === 1,
+})

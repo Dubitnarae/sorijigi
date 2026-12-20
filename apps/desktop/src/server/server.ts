@@ -5,15 +5,20 @@ import { isIPv4 } from 'node:net'
 import { once } from 'node:events'
 import { extname, join, normalize } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
-import type {
-  ClientMessage,
-  MixerStatus,
-  ServerMessage,
-  Values,
+import {
+  type Api,
+  type ClientMessage,
+  type MixerStatus,
+  type ServerMessage,
+  type Shared,
+  type Values,
+  type Who,
 } from '../../../../packages/shared/mixer.ts'
 import type { Db } from '../db/db.ts'
+import { ChangeEngine } from '../engine/engine.ts'
 import { X32Client } from '../mixer/client.ts'
 import { discover } from '../mixer/discover.ts'
+import { config } from '../state/config.ts'
 
 const FLUSH_MS = 50 // 바뀐 값을 모아서 보내는 간격
 const REFIND_MS = 10_000
@@ -47,6 +52,14 @@ export async function startServer({
   let newStatus: MixerStatus | undefined
   let newValues: Values = {}
   let offlineSince = performance.now()
+  const settings = config(db)
+  const engine = new ChangeEngine({
+    db,
+    client: () => client,
+    limits: settings.limits,
+    isProtected: (address) => settings.isProtected(address, client?.values),
+    onLog: (entry) => broadcast({ t: 'log', entry }),
+  })
 
   const http = createServer(async (req, res) => {
     try {
@@ -88,9 +101,13 @@ export async function startServer({
     newValues = {}
     offlineSince = performance.now()
     client = new X32Client(host, mixerPort)
+    let first = true
     client.on('status', (s) => {
       if (s.phase === 'offline') offlineSince = performance.now()
       newStatus = s
+      if (s.phase !== 'ready' || !first) return
+      first = false
+      engine.takeSnapshot('앱을 시작할 때', true)
     })
     client.on('change', (v) => Object.assign(newValues, v))
     db.setSetting('mixerIp', host)
@@ -104,11 +121,69 @@ export async function startServer({
     // 찾는 사이 사람이 연결했거나 저절로 돌아왔으면 그대로 둔다
     if (closed || client !== before || (client && client.status.phase !== 'offline')) return
     if (mixers.length === 1 && mixers[0].ip !== client?.status.host) connect(mixers[0].ip)
-    else broadcast({ t: 'found', mixers })
+  }
+
+  const shared = (): Shared => ({ strips: settings.strips(), limits: settings.limits() })
+  const adminOnly = (who: Who) => {
+    if (who.role !== 'admin') throw new Error('관리자만 할 수 있습니다.')
+  }
+  /** 화면이 부를 수 있는 기능. 인자는 밖에서 온 값이므로 그대로 믿지 않는다 */
+  const api: {
+    [K in keyof Api]: (
+      who: Who,
+      ...args: Parameters<Api[K]>
+    ) => ReturnType<Api[K]> | Promise<ReturnType<Api[K]>>
+  } = {
+    connect(who, host) {
+      adminOnly(who)
+      if (!isIPv4(host)) throw new Error('주소는 192.168.0.10 처럼 숫자로 적어 주세요.')
+      connect(host)
+    },
+    search: () => find(),
+    change: (who, items, confirmed) =>
+      engine.apply({
+        who,
+        source: 'manual',
+        items: items.map(({ address, value }) => ({ address, value })),
+        confirmed: confirmed === true,
+      }),
+    undo: (who, id, confirmed) => engine.undo(who, Number(id), confirmed === true),
+    history: () => engine.history(),
+    snapshots: () => engine.snapshots(),
+    takeSnapshot(who, name) {
+      if (who.role === 'reporter') throw new Error('보기만 할 수 있는 역할입니다.')
+      engine.takeSnapshot(String(name).trim().slice(0, 60) || '이름 없음')
+    },
+    diff: (who, id) => engine.diff(who, Number(id)),
+    restore(who, id) {
+      const name = engine.snapshots().find((s) => s.id === Number(id))?.reason
+      return engine.restore(who, `복원: ${name}`, engine.diff(who, Number(id)))
+    },
+    saveStrip(who, info) {
+      adminOnly(who)
+      settings.saveStrip(info)
+      broadcast({ t: 'shared', shared: shared() })
+    },
+    saveLimits(who, limits) {
+      adminOnly(who)
+      settings.saveLimits(limits)
+      broadcast({ t: 'shared', shared: shared() })
+    },
+    exportAll(who) {
+      adminOnly(who)
+      return settings.exportAll()
+    },
+    importAll(who, json) {
+      adminOnly(who)
+      settings.importAll(json)
+      broadcast({ t: 'shared', shared: shared() })
+    },
   }
 
   wss.on('connection', (ws) => {
+    const who: Who = { name: '방송실 PC', role: 'admin' }
     send(ws, fullState())
+    send(ws, { t: 'shared', shared: shared() })
     ws.on('error', () => {})
     ws.on('message', async (raw) => {
       let msg: ClientMessage
@@ -117,12 +192,17 @@ export async function startServer({
       } catch {
         return
       }
-      if (msg?.t === 'connect') {
-        if (isIPv4(msg.host)) connect(msg.host)
-        else send(ws, { t: 'error', text: '주소는 192.168.0.10 처럼 숫자로 적어 주세요.' })
-      } else if (msg?.t === 'search') {
-        const mixers = await find()
-        if (ws.readyState === ws.OPEN) send(ws, { t: 'found', mixers })
+      if (typeof msg?.id !== 'number') return
+      const reply = (m: { value?: unknown; error?: string }) => {
+        if (ws.readyState === ws.OPEN) send(ws, { t: 'reply', id: msg.id, ...m })
+      }
+      try {
+        if (!Object.hasOwn(api, msg.name) || !Array.isArray(msg.args))
+          throw new Error('모르는 요청입니다.')
+        const call = api[msg.name] as (who: Who, ...args: unknown[]) => unknown
+        reply({ value: await call(who, ...msg.args) })
+      } catch (e) {
+        reply({ error: (e as Error).message })
       }
     })
   })

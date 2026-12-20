@@ -35,7 +35,9 @@ const start = async (mixers: MixerInfo[] = []) =>
 
 async function join1() {
   const ws = new WebSocket(server.url.replace('http', 'ws'), { origin: server.url })
-  const seen = { values: {} as Values, status: null as MixerStatus | null, errors: [] as string[] }
+  const seen = { values: {} as Values, status: null as MixerStatus | null }
+  const waiting = new Map<number, (m: { value?: unknown; error?: string }) => void>()
+  let id = 0
   ws.on('message', (raw) => {
     const m: ServerMessage = JSON.parse(String(raw))
     if (m.t === 'state') Object.assign(seen, { values: m.values, status: m.status })
@@ -43,10 +45,15 @@ async function join1() {
       Object.assign(seen.values, m.values)
       seen.status = m.status ?? seen.status
     }
-    if (m.t === 'error') seen.errors.push(m.text)
+    if (m.t === 'reply') waiting.get(m.id)?.(m)
   })
   await once(ws, 'open')
-  return { ws, seen }
+  const call = (name: string, ...args: unknown[]) =>
+    new Promise<{ value?: any; error?: string }>((done) => {
+      waiting.set(++id, done)
+      ws.send(JSON.stringify({ id, name, args }))
+    })
+  return { ws, seen, call }
 }
 const ready = (seen: { status: MixerStatus | null }) =>
   vi.waitFor(() => expect(seen.status?.phase).toBe('ready'), { timeout: 4000 })
@@ -68,13 +75,51 @@ test('처음 켰을 때 믹서가 한 대만 보이면 저절로 붙고 주소�
 
 test('주소를 직접 넣어 연결하고, 잘못된 주소는 알려 준다', async () => {
   await start()
-  const { ws, seen } = await join1()
+  const { ws, seen, call } = await join1()
   ws.send('깨진 글')
   ws.send('null')
-  ws.send(JSON.stringify({ t: 'connect', host: '믹서' }))
-  await vi.waitFor(() => expect(seen.errors).toHaveLength(1))
-  ws.send(JSON.stringify({ t: 'connect', host: '127.0.0.1' }))
+  expect((await call('connect', '믹서')).error).toContain('숫자로')
+  expect((await call('constructor')).error).toBeTruthy()
+  await call('connect', '127.0.0.1')
   await ready(seen)
+})
+
+test('화면에서 바꾸고 되돌리며, 보호한 채널 표시가 저장된다', async () => {
+  db.setSetting('mixerIp', '127.0.0.1')
+  await start()
+  const { seen, call } = await join1()
+  await ready(seen)
+  const address = '/ch/03/mix/fader'
+  const { value } = await call('change', [{ address, value: 3 }])
+  expect(value.ok).toBe(true)
+  await vi.waitFor(() => expect(seen.values[address]).toBeCloseTo(3, 1))
+  expect((await call('change', [{ address, value: 30 }])).value.ok).toBe(false)
+  expect((await call('change', null)).error).toBeTruthy()
+  expect((await call('undo', value.entry.id)).value.ok).toBe(true)
+  expect(sim.get(address)).toBeCloseTo(0, 1)
+  expect((await call('snapshots')).value[0].reason).toBe('앱을 시작할 때')
+})
+
+test('설정 내보내기·가져오기: 잘못된 파일이면 아무것도 바꾸지 않는다', async () => {
+  await start()
+  const { call } = await join1()
+  const strip = { id: 'ch/01', name: '담임목사', kind: '설교', grp: '', place: '', memo: '' }
+  await call('saveStrip', { ...strip, protected: true })
+  expect((await call('saveStrip', { ...strip, id: 'ch/99' })).error).toBeTruthy()
+  const saved = (await call('exportAll')).value
+  expect(saved).toContain('담임목사')
+  const bad = JSON.parse(saved)
+  bad.strips.push({ id: '없음' })
+  for (const file of ['', '{}', JSON.stringify(bad)])
+    expect((await call('importAll', file)).error).toBeTruthy()
+  expect((await call('exportAll')).value).toBe(saved)
+  const other = JSON.parse(saved)
+  other.limits.fader = [4, 2]
+  other.strips = []
+  expect((await call('importAll', JSON.stringify(other))).error).toBeUndefined()
+  expect(JSON.parse((await call('exportAll')).value)).toEqual(other)
+  other.limits.fader = [99, 2]
+  expect((await call('saveLimits', other.limits)).error).toContain('20 dB')
 })
 
 test('다른 웹사이트에서는 붙을 수 없고, 화면 폴더 밖의 파일은 내주지 않는다', async () => {

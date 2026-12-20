@@ -220,3 +220,28 @@ export function writeLeaf(address: string, value: Value): OscArg {
   if (!kind) throw new Error(`모르는 주소 ${address}`)
   return { t: kind.osc, v: kind.toOsc(value) } as OscArg
 }
+
+/** 들어온 값이 주소에 맞는지 보고 믹서 눈금에 맞춘다. 맞지 않으면 undefined */
+export function normalize(address: string, value: unknown): Value | undefined {
+  const kind = LEAVES.get(address)
+  const sample = kind?.fromOsc(kind.osc === 's' ? '' : 0)
+  if (!kind || typeof value !== typeof sample || Number.isNaN(value)) return
+  const raw = kind.toOsc(value as Value)
+  return raw === -1 ? undefined : kind.fromOsc(raw)
+}
+
+/** 두 값이 믹서에서 같은 눈금인지 */
+export function same(address: string, a: Value, b: Value): boolean {
+  const kind = LEAVES.get(address)!
+  if (kind.osc !== 'f') return a === b
+  return Math.abs((kind.toOsc(a) as number) - (kind.toOsc(b) as number)) < 1e-6
+}
+
+/** from 에서 to 로 가는 중간값들(끝값 포함). 페이더 위치가 고르게 움직이도록 믹서 눈금에서 나눈다 */
+export function ramp(address: string, from: Value, to: Value, steps: number): Value[] {
+  const kind = LEAVES.get(address)!
+  const [a, b] = [kind.toOsc(from) as number, kind.toOsc(to) as number]
+  return Array.from({ length: steps }, (_, i) =>
+    i === steps - 1 ? to : kind.fromOsc(a + ((b - a) * (i + 1)) / steps),
+  )
+}
