@@ -40,6 +40,7 @@ button:disabled {
 .bar {
   position: sticky;
   top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 16px;
@@ -614,13 +615,178 @@ a {
   color: #8fb4f0;
 }
 
+.quick {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.quick .banks button {
+  padding: 0 12px;
+}
+
+.symptoms {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+summary {
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.reports {
+  list-style: none;
+  margin: 0;
+  padding: 8px 20px;
+  background: #26415f;
+}
+
+.reports li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.reports span {
+  flex: 1;
+}
+
+.reports button {
+  flex: none;
+}
+
+.connect label {
+  display: grid;
+  gap: 4px;
+}
+
+.remote .inline {
+  margin-bottom: 12px;
+  align-items: center;
+}
+
+.qr {
+  display: block;
+  width: 220px;
+  background: #fff;
+  border-radius: 8px;
+}
+
+.url {
+  font-size: 20px;
+  user-select: all;
+}
+
+output .by {
+  display: block;
+  color: #ffb454;
+  font-size: 11px;
+  white-space: normal;
+}
+
+/* 옆으로 넘기려고 쓸다가 페이더가 움직이지 않게 한다 */
+input.vertical {
+  touch-action: pan-x;
+}
+
+.small-only {
+  display: none;
+}
+
 @media (max-width: 1000px) {
+  .small-only {
+    display: revert;
+  }
+
   .with-chat {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .with-chat:not(.talking) > .chat,
+  .talking > main {
+    display: none;
+  }
+
   .chat {
     position: static;
-    height: 70vh;
+    height: calc(100dvh - 136px);
+    border-left: 0;
+  }
+
+  .bar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+
+  .bar > strong,
+  .with-chat + footer {
+    display: none;
+  }
+
+  /* 묶음 버튼은 한 줄로 두고 옆으로 넘긴다 */
+  .mixer > .banks {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .mixer > .banks > *,
+  .mutegroups {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+
+  .alerts {
+    position: static;
+  }
+
+  /* 엄지가 닿는 아래쪽에 탭을 둔다 */
+  nav {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 2;
+    flex-wrap: nowrap;
+    padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+    background: #1d2127;
+    border-top: 1px solid #3a404a;
+  }
+
+  nav button {
+    flex: 1;
+    padding: 0 4px;
+  }
+
+  body {
+    padding-bottom: 72px;
+  }
+
+  .toast {
+    bottom: 84px;
+    width: max-content;
+  }
+
+  .mutegroups {
+    margin-left: 0;
+  }
+
+  .strip {
+    flex: 1 0 84px;
+    max-width: 120px;
+  }
+
+  .fader {
+    height: 44vh;
+    min-height: 200px;
+  }
+
+  input.vertical {
+    width: 48px;
+  }
+
+  .detail > .card {
+    overflow-x: auto;
   }
 }

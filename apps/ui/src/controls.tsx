@@ -34,6 +34,7 @@ export function Slider(p: {
   const scale = SCALES[p.scale]
   const value = useValue(address) as number | undefined
   const name = useStore((s) => label(s.values, address))
+  const locked = useStore((s) => s.me?.role === 'reporter' || address in s.held)
   const [held, setHeld] = useState<number | null>(null)
   const job = useRef({ next: null as number | null, busy: false, alive: true })
   useEffect(() => {
@@ -68,7 +69,7 @@ export function Slider(p: {
       min={0}
       max={last}
       value={shown === undefined ? 0 : Math.round(scale.toOsc(shown) * last)}
-      disabled={p.disabled || value === undefined}
+      disabled={p.disabled || locked || value === undefined}
       aria-label={name}
       aria-valuetext={shown === undefined ? '' : valueText(address, shown)}
       onChange={(e) => push(scale.fromOsc(Number(e.target.value) / last))}
@@ -101,7 +102,13 @@ export function Meter({ group, index }: { group: keyof MeterFrame; index: number
 
 export function ValueText({ address }: { address: string }) {
   const v = useValue(address)
-  return <output>{v === undefined ? '–' : valueText(address, v)}</output>
+  const by = useStore((s) => s.held[address])
+  return (
+    <output title={by && `${by} 조작 중`}>
+      {v === undefined ? '–' : valueText(address, v)}
+      {by && <small className="by">{by} 조작 중</small>}
+    </output>
+  )
 }
 
 /** 켜짐·꺼짐 버튼. bad 쪽이 빨간색 */
@@ -114,10 +121,11 @@ export function Toggle(p: {
 }) {
   const v = useValue(p.address) as boolean | undefined
   const name = useStore((s) => label(s.values, p.address))
+  const locked = useStore((s) => s.me?.role === 'reporter')
   return (
     <button
       className={`toggle ${v === p.bad ? 'bad' : v ? 'on' : ''}`}
-      disabled={p.disabled || v === undefined}
+      disabled={p.disabled || locked || v === undefined}
       aria-label={`${name}: ${v ? p.on : p.off}`}
       onClick={() => change([{ address: p.address, value: !v }])}
     >

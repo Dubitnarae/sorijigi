@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { hzText } from '../../../packages/shared/labels.ts'
-import { headamp, headampOf, mutedBy, two } from '../../../packages/shared/mixer.ts'
+import { guessKind, headamp, headampOf, mutedBy, two } from '../../../packages/shared/mixer.ts'
 import { Meter, Slider, Toggle, ValueText } from './controls.tsx'
 import { responseDb, type Band } from './eq.ts'
 import { change, useStore, useValue } from './store.ts'
@@ -16,6 +16,36 @@ const BANKS: Record<string, string[]> = {
   매트릭스: ids('mtx', 1, 6),
   'DCA(묶음)': ids('dca', 1, 8),
 }
+
+/** 작은 화면에서는 채널 32개 대신 쓰임새로 묶어 본다. 종류는 채널 맵에서, 없으면 이름으로 짐작 */
+const GROUPS: Record<string, (kind: string) => boolean> = {
+  설교: (k) => k === '설교' || k === '사회',
+  보컬: (k) => k === '보컬' || k === '코러스',
+  악기: (k) => !!k && !['설교', '사회', '보컬', '코러스', '방송 송출'].includes(k),
+  방송: (k) => k === '방송 송출',
+}
+const useGroups = () => {
+  const found = useStore((s) =>
+    [...ids('ch', 1, 32), ...ids('bus', 1, 16), ...ids('mtx', 1, 6)]
+      .flatMap((id) => {
+        const saved = s.shared.strips.find((x) => x.id === id)?.kind
+        const isCh = id.startsWith('ch')
+        const kind = saved || (isCh ? guessKind(String(s.values[`/${id}/config/name`] ?? '')) : '')
+        const group = Object.keys(GROUPS).find((g) => GROUPS[g](kind))
+        return group && (isCh || group === '방송') ? [`${group}:${id}`] : []
+      })
+      .join(),
+  )
+  const out: Record<string, string[]> = {}
+  for (const g of Object.keys(GROUPS)) {
+    const list = found
+      .split(',')
+      .flatMap((x) => (x.startsWith(`${g}:`) ? [x.slice(g.length + 1)] : []))
+    if (list.length) out[g] = list
+  }
+  return out
+}
+const isSmall = () => matchMedia('(max-width: 1000px)').matches
 
 /** 채널 맵에 적은 이름이 있으면 그것을, 없으면 믹서 이름을 쓴다 */
 export const useName = (id: string) =>
@@ -266,12 +296,16 @@ function MuteGroups() {
 }
 
 export function Mixer() {
-  const [bank, setBank] = useState(Object.keys(BANKS)[0])
+  const banks = { ...useGroups(), ...BANKS }
+  const [chosen, setBank] = useState('')
+  const first = isSmall() ? Object.keys(banks)[0] : Object.keys(BANKS)[0]
+  // 묶음은 채널 맵을 고치면 없어질 수 있다
+  const bank = chosen in banks ? chosen : first
   const [picked, setPicked] = useState('ch/01')
   return (
     <div className="mixer">
       <div className="banks">
-        {Object.keys(BANKS).map((b) => (
+        {Object.keys(banks).map((b) => (
           <button key={b} aria-pressed={b === bank} onClick={() => setBank(b)}>
             {b}
           </button>
@@ -279,7 +313,7 @@ export function Mixer() {
         <MuteGroups />
       </div>
       <div className="strips">
-        {BANKS[bank].map((id) => (
+        {banks[bank].map((id) => (
           <Strip key={id} id={id} picked={id === picked} onPick={() => setPicked(id)} />
         ))}
         <Strip id="main/st" picked={false} onPick={() => {}} />

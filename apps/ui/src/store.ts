@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import {
   DEFAULT_LIMITS,
+  HOLD_MS,
   type Alert,
   type Api,
   type MeterFrame,
@@ -8,7 +9,10 @@ import {
   type ChangeResult,
   type Chat,
   type LogEntry,
+  type Me,
   type MixerStatus,
+  type RemoteState,
+  type Report,
   type ServerMessage,
   type Shared,
   type Value,
@@ -17,6 +21,13 @@ import {
 
 type Store = {
   online: boolean // 앱 내부 서버와 이어져 있는지(믹서 연결은 status)
+  /** 로그인한 사람. 없으면 PIN 을 넣어야 한다 */
+  me: Me | null
+  needPin: boolean
+  /** 다른 기기가 움직이는 값: 주소 → 그 기기 이름 */
+  held: Record<string, string>
+  reports: Report[]
+  remote: RemoteState | null
   status: MixerStatus | null
   values: Values
   shared: Shared
@@ -29,6 +40,11 @@ type Store = {
 }
 let store: Store = {
   online: false,
+  me: null,
+  needPin: false,
+  held: {},
+  reports: [],
+  remote: null,
   status: null,
   values: {},
   shared: {
@@ -84,14 +100,41 @@ export const api = new Proxy(
   },
 )
 
+const ENDED = 4001 // 서버가 세션을 끝냄(강제 끊기, 시간 지남, PIN 바뀜)
+
+/** 지난번에 받은 열쇠가 있으면 PIN 없이 들어간다 */
+async function enter() {
+  const token = localStorage.getItem('token')
+  const ok = token && (await api.resume(token).catch(() => false))
+  if (!ok) set({ online: true, needPin: true })
+}
+/** 안 되면 이유를 돌려준다 */
+export async function login(name: string, pin: string): Promise<string | undefined> {
+  try {
+    localStorage.setItem('token', await api.login(name, pin))
+    localStorage.setItem('name', name)
+  } catch (e) {
+    return (e as Error).message
+  }
+}
+
+const releases = new Map<string, number>()
+function hold(address: string, name: string) {
+  clearTimeout(releases.get(address))
+  const { [address]: _, ...rest } = store.held
+  set({ held: name ? { ...rest, [address]: name } : rest })
+  if (name)
+    releases.set(
+      address,
+      window.setTimeout(() => hold(address, ''), HOLD_MS),
+    )
+}
+
 function open() {
   ws = new WebSocket(`ws://${import.meta.env.DEV ? '127.0.0.1:8932' : location.host}`)
-  ws.onopen = async () => {
-    set({ online: true })
-    set({ log: await api.history() })
-  }
-  ws.onclose = () => {
-    set({ online: false })
+  ws.onclose = (e) => {
+    if (e.code === ENDED) localStorage.removeItem('token')
+    set({ online: false, me: null, held: {} })
     for (const c of calls.values()) c.fail(new Error('프로그램과 연결이 끊겼습니다.'))
     calls.clear()
     setTimeout(open, 1000)
@@ -108,6 +151,17 @@ function open() {
     else if (m.t === 'alerts') set({ alerts: m.alerts })
     else if (m.t === 'chat') set({ chat: m.chat })
     else if (m.t === 'shared') set({ shared: m.shared })
+    else if (m.t === 'me') {
+      set({ online: true, needPin: false, me: m.me })
+      if (m.me.role !== 'reporter')
+        void api.history().then(
+          (log) => set({ log }),
+          () => {},
+        )
+    } else if (m.t === 'login') void enter()
+    else if (m.t === 'held') hold(m.address, m.name)
+    else if (m.t === 'reports') set({ reports: m.reports })
+    else if (m.t === 'remote') set({ remote: m.remote })
     else if (m.t === 'log')
       set({
         log: [m.entry, ...store.log.filter((l) => l.id !== m.entry.id)].toSorted(

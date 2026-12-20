@@ -1,15 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import { version } from '../../../package.json'
 import { label, stripName } from '../../../packages/shared/labels.ts'
-import { two, type MixerInfo } from '../../../packages/shared/mixer.ts'
+import { ROLES, two, type MixerInfo, type Role } from '../../../packages/shared/mixer.ts'
 import { Chat } from './Chat.tsx'
 import { History } from './History.tsx'
+import { Login } from './Login.tsx'
 import { Mixer } from './Mixer.tsx'
+import { ReportForm, Reports } from './Report.tsx'
 import { Settings, StripMap } from './Setup.tsx'
-import { api, tryCall, undo, useStore } from './store.ts'
+import { api, ask, tryCall, undo, useStore } from './store.ts'
 
-const TABS = ['믹서', '기록', '채널 맵', '설정'] as const
-type Tab = (typeof TABS)[number]
+type Tab = '믹서' | '대화' | '기록' | '채널 맵' | '설정'
+/** 대화 탭은 채팅을 옆에 둘 수 없는 작은 화면에만 나온다 */
+const TABS: Record<Role, Tab[]> = {
+  admin: ['믹서', '대화', '기록', '채널 맵', '설정'],
+  volunteer: ['믹서', '대화', '기록'],
+  reporter: ['믹서', '대화'],
+}
 
 /** 마지막 변경 되돌리기. 바꾼 뒤 10초 동안 눈에 띄게 한다 */
 function UndoButton() {
@@ -39,6 +46,10 @@ function UndoButton() {
 function StatusBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   const online = useStore((s) => s.online)
   const status = useStore((s) => s.status)
+  const me = useStore((s) => s.me)
+  const devices = useStore((s) =>
+    s.remote?.on ? s.remote.devices.filter((d) => d.online).length : undefined,
+  )
   const phase = online ? (status?.phase ?? 'none') : 'app'
   const text = {
     app: '프로그램과 연결이 끊겼습니다',
@@ -51,11 +62,17 @@ function StatusBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
     <header className={`bar ${phase}`}>
       <strong>소리지기</strong>
       <nav>
-        {TABS.map((t) => (
-          <button key={t} aria-pressed={t === tab} onClick={() => setTab(t)}>
-            {t}
-          </button>
-        ))}
+        {me &&
+          TABS[me.role].map((t) => (
+            <button
+              key={t}
+              className={t === '대화' ? 'small-only' : ''}
+              aria-pressed={t === tab}
+              onClick={() => setTab(t)}
+            >
+              {t === '대화' && me.role === 'reporter' ? '신고' : t}
+            </button>
+          ))}
       </nav>
       <span role="status">{text}</span>
       {phase === 'syncing' && <progress value={status!.progress} aria-label="읽은 정도" />}
@@ -65,7 +82,19 @@ function StatusBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
         </span>
       )}
       <span className="push" />
-      <UndoButton />
+      {devices !== undefined && <span className="dim">원격 {devices}대</span>}
+      {me && !me.local && (
+        <button
+          title="이 기기의 접속을 끝냅니다"
+          onClick={async () => {
+            if (await ask('이 기기의 접속을 끝냅니다. 다시 쓰려면 PIN이 필요합니다.'))
+              await api.logout().catch(() => {})
+          }}
+        >
+          {me.name} · {ROLES[me.role]}
+        </button>
+      )}
+      {me && me.role !== 'reporter' && <UndoButton />}
     </header>
   )
 }
@@ -161,19 +190,38 @@ export function App() {
   const [tab, setTab] = useState<Tab>('믹서')
   const phase = useStore((s) => (s.online ? s.status?.phase : undefined))
   const toast = useStore((s) => s.toast)
+  const role = useStore((s) => s.me?.role)
+  const needPin = useStore((s) => s.needPin)
+  // 다른 역할로 다시 들어오면 못 쓰는 탭에 남아 있을 수 있다
+  const shown = role && !TABS[role].includes(tab) ? '믹서' : tab
+  if (needPin)
+    return (
+      <>
+        <Login />
+        {toast && <div className="toast">{toast}</div>}
+      </>
+    )
   return (
     <>
-      <StatusBar tab={tab} setTab={setTab} />
+      <StatusBar tab={shown} setTab={setTab} />
       <Alerts />
+      <Reports onAsk={() => setTab('대화')} />
       {/* 다 읽기 전에는 만질 수 없게 한다 */}
-      <div className="with-chat">
-        <main inert={tab === '믹서' && phase === 'syncing'} className={phase}>
-          {tab === '믹서' && (!phase || phase === 'offline' ? <Connect /> : <Mixer />)}
-          {tab === '기록' && <History />}
-          {tab === '채널 맵' && <StripMap />}
-          {tab === '설정' && <Settings connect={<Connect />} />}
+      <div className={`with-chat ${shown === '대화' ? 'talking' : ''}`}>
+        <main inert={phase === 'syncing' && shown !== '설정'} className={phase}>
+          {(shown === '믹서' || shown === '대화') &&
+            (phase && phase !== 'offline' ? (
+              <Mixer />
+            ) : role === 'admin' ? (
+              <Connect />
+            ) : (
+              <p className="page">믹서와 연결되기를 기다리는 중입니다.</p>
+            ))}
+          {shown === '기록' && <History />}
+          {shown === '채널 맵' && <StripMap />}
+          {shown === '설정' && <Settings connect={<Connect />} />}
         </main>
-        <Chat onSettings={() => setTab('설정')} />
+        {role === 'reporter' ? <ReportForm /> : <Chat onSettings={() => setTab('설정')} />}
       </div>
       <footer>버전 {version} · 개발 KIM YEONGDO</footer>
       <Ask />

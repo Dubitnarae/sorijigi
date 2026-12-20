@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChatItem, Proposal, ProposalOption } from '../../../packages/shared/mixer.ts'
 import { Change } from './History.tsx'
+import { Quick } from './Report.tsx'
 import { api, applyProposal, tryCall, undo, useStore } from './store.ts'
 
 const STATUS = {
@@ -135,6 +136,7 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
     if ((await tryCall(api.ask(question, precise).then(() => true))) !== true) setText(question)
   }
   const ready = ai.fast || ai.precise
+  const admin = useStore((s) => s.me?.role === 'admin')
   return (
     <aside className="chat" aria-label="AI 도우미">
       <header>
@@ -161,6 +163,12 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
         )}
         <li ref={end} />
       </ul>
+      {ready && !busy && items.at(-1)?.proposal?.status !== 'open' && (
+        <details open={!items.length}>
+          <summary>빠른 버튼</summary>
+          <Quick onPick={(t) => void tryCall(api.ask(t, precise))} />
+        </details>
+      )}
       {ready ? (
         <form
           onSubmit={(e) => {
@@ -205,10 +213,12 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
         </form>
       ) : (
         <div className="form">
-          <p>AI를 쓰려면 API 키와 모델을 먼저 정해야 합니다.</p>
-          <button className="primary" onClick={onSettings}>
-            설정 열기
-          </button>
+          <p>AI를 쓰려면 {admin ? '' : '관리자가 '}API 키와 모델을 먼저 정해야 합니다.</p>
+          {admin && (
+            <button className="primary" onClick={onSettings}>
+              설정 열기
+            </button>
+          )}
         </div>
       )}
     </aside>

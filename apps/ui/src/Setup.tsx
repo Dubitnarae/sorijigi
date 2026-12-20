@@ -8,6 +8,7 @@ import {
   type StripInfo,
 } from '../../../packages/shared/mixer.ts'
 import { AiSetup } from './AiSetup.tsx'
+import { Remote } from './Remote.tsx'
 import { api, ask, toast, tryCall, useStore } from './store.ts'
 
 function StripRow({ id }: { id: string }) {
@@ -221,6 +222,7 @@ export function Settings({ connect }: { connect: React.ReactNode }) {
         <LimitsForm />
       </div>
       <div>
+        <Remote />
         <Backup />
         {connect}
       </div>

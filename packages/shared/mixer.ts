@@ -20,6 +20,25 @@ export type MixerStatus = {
 
 export type Role = 'admin' | 'volunteer' | 'reporter'
 export type Who = { name: string; role: Role }
+export const ROLES: Record<Role, string> = {
+  admin: '관리자',
+  volunteer: '봉사자',
+  reporter: '신고자',
+}
+export const PC_NAME = '방송실 PC'
+/** local: 방송실 PC 의 창인지(원격 기기가 아닌지) */
+export type Me = Who & { local: boolean }
+
+export type Report = { id: number; at: number; who: string; text: string }
+export type RemoteState = {
+  on: boolean
+  /** 태블릿에서 열 주소. 앞의 것일수록 맞을 가능성이 크다 */
+  urls: string[]
+  /** PIN 을 정해 둔 역할 */
+  pins: Role[]
+  devices: { id: number; name: string; role: Role; ip: string; at: number; online: boolean }[]
+  error?: string
+}
 export type Source = 'manual' | 'proposal' | 'restore'
 export type ChangeItem = { address: string; value: Value }
 /** 변경 이력 한 줄. 되돌리기는 before 로 한다 */
@@ -127,6 +146,16 @@ export type Api = {
   rejectProposal: (chatId: number) => void
   /** 적용한 뒤 사람이 알려 준 결과 */
   saveOutcome: (chatId: number, outcome: Outcome) => void
+  /** 원격 기기가 처음 들어올 때. 다음부터는 받은 token 으로 resume */
+  login: (name: string, pin: string) => string
+  resume: (token: string) => boolean
+  logout: () => void
+  report: (text: string) => void
+  closeReport: (id: number) => void
+  setRemote: (on: boolean) => void
+  /** 빈 글이면 그 역할의 접속을 막는다 */
+  savePin: (role: Role, pin: string) => void
+  kick: (deviceId: number) => void
 }
 
 export type Provider = 'claude' | 'gemini' | 'openai'
@@ -196,9 +225,19 @@ export type ServerMessage =
   | { t: 'alerts'; alerts: Alert[] }
   | { t: 'log'; entry: LogEntry }
   | { t: 'chat'; chat: Chat }
+  /** 로그인이 되어 화면을 쓸 수 있음 / PIN 이 필요함 */
+  | { t: 'me'; me: Me }
+  | { t: 'login' }
+  /** 다른 기기가 이 값을 움직이는 중. name 이 비면 놓은 것 */
+  | { t: 'held'; address: string; name: string }
+  | { t: 'reports'; reports: Report[] }
+  | { t: 'remote'; remote: RemoteState }
   | { t: 'reply'; id: number; value?: unknown; error?: string }
 /** 화면 → 서버 */
 export type ClientMessage = { id: number; name: keyof Api; args: unknown[] }
+
+/** 다른 기기가 움직이는 값을 잠가 두는 시간 */
+export const HOLD_MS = 2000
 
 export const two = (n: number) => String(n).padStart(2, '0')
 export const chan = (n: number) => `/ch/${two(n)}`

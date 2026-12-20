@@ -1,0 +1,285 @@
+import { once } from 'node:events'
+import { request } from 'node:http'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { WebSocket } from 'ws'
+import type {
+  Me,
+  MixerStatus,
+  RemoteState,
+  Report,
+  ServerMessage,
+  Values,
+} from '../packages/shared/mixer.ts'
+import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
+import { isLan } from '../apps/desktop/src/server/access.ts'
+import { startServer } from '../apps/desktop/src/server/server.ts'
+import { startSim, type Sim } from '../tools/x32-sim/sim.ts'
+
+const ADMIN = '135790'
+const HELPER = '2468'
+const REPORTER = '1111'
+const FADER = '/ch/04/mix/fader'
+
+let sim: Sim
+let db: Db
+let server: Awaited<ReturnType<typeof startServer>>
+const start = async () =>
+  (server = await startServer({
+    db,
+    uiDir: '.',
+    port: 0,
+    mixerPort: sim.port,
+    remotePort: 0,
+    remoteHost: '127.0.0.1',
+    find: async () => [],
+    secret: { seal: (t) => t, open: (t) => t },
+  }))
+
+async function open(url: string) {
+  const ws = new WebSocket(url.replace('http', 'ws'), { origin: url })
+  const seen = {
+    kinds: new Set<string>(),
+    values: {} as Values,
+    status: null as MixerStatus | null,
+    me: undefined as Me | undefined,
+    held: {} as Record<string, string>,
+    reports: [] as Report[],
+    remote: undefined as RemoteState | undefined,
+    closed: 0,
+  }
+  const waiting = new Map<number, (m: { value?: unknown; error?: string }) => void>()
+  let id = 0
+  ws.on('close', (code) => (seen.closed = code))
+  ws.on('message', (raw) => {
+    const m: ServerMessage = JSON.parse(String(raw))
+    seen.kinds.add(m.t)
+    if (m.t === 'state') Object.assign(seen, { values: m.values, status: m.status })
+    if (m.t === 'delta') {
+      Object.assign(seen.values, m.values)
+      seen.status = m.status ?? seen.status
+    }
+    if (m.t === 'me') seen.me = m.me
+    if (m.t === 'held') seen.held[m.address] = m.name
+    if (m.t === 'reports') seen.reports = m.reports
+    if (m.t === 'remote') seen.remote = m.remote
+    if (m.t === 'reply') waiting.get(m.id)?.(m)
+  })
+  await once(ws, 'open')
+  const call = (name: string, ...args: unknown[]) =>
+    new Promise<{ value?: any; error?: string }>((done) => {
+      waiting.set(++id, done)
+      ws.send(JSON.stringify({ id, name, args }))
+    })
+  return { ws, seen, call }
+}
+const tablet = async (name: string, pin: string) => {
+  const t = await open(server.remoteURL()!)
+  const { value, error } = await t.call('login', name, pin)
+  expect(error).toBeUndefined()
+  return { ...t, token: value as string }
+}
+let pc: Awaited<ReturnType<typeof open>>
+const boot = async () => {
+  await start()
+  pc = await open(server.url)
+  await vi.waitFor(() => expect(pc.seen.status?.phase).toBe('ready'), { timeout: 4000 })
+}
+
+beforeEach(async () => {
+  sim = await startSim(0)
+  db = openDb(':memory:')
+  db.setSetting('mixerIp', '127.0.0.1')
+  await boot()
+  for (const [role, pin] of [
+    ['admin', ADMIN],
+    ['volunteer', HELPER],
+    ['reporter', REPORTER],
+  ])
+    expect((await pc.call('savePin', role, pin)).error).toBeUndefined()
+  expect((await pc.call('setRemote', true)).error).toBeUndefined()
+})
+afterEach(() => {
+  vi.useRealTimers()
+  server.close()
+  sim.close()
+  db.close()
+})
+
+test('태블릿 2대와 PC가 같이 움직여도 모두 같은 값을 보고 믹서와도 같다', async () => {
+  const a = await tablet('앞 태블릿', HELPER)
+  const b = await tablet('뒤 태블릿', HELPER)
+  const all = [pc, a, b]
+  const at = (n: number) => `/ch/0${n}/mix/fader`
+  // 저마다 다른 페이더를 여러 번, 그리고 같은 페이더를 한꺼번에
+  await Promise.all(
+    all.flatMap((who, i) =>
+      [1, 2, -1].map((value) => who.call('change', [{ address: at(i + 1), value }])),
+    ),
+  )
+  const same = await Promise.all(
+    all.map((who, i) => who.call('change', [{ address: FADER, value: -1 - i }])),
+  )
+  expect(same.filter((r) => r.value.ok)).toHaveLength(1)
+  expect(same.find((r) => !r.value.ok)!.value.text).toContain('조작하는 중')
+  for (const n of [1, 2, 3, 4])
+    await vi.waitFor(() => {
+      for (const who of all) expect(who.seen.values[at(n)]).toBe(pc.seen.values[at(n)])
+      expect(pc.seen.values[at(n)]).toBeCloseTo(sim.get(at(n)) as number, 1)
+    })
+})
+
+test('잡고 있는 페이더는 2초 동안 다른 기기에서 잠기고, 뮤트는 잠기지 않는다', async () => {
+  const a = await tablet('앞 태블릿', HELPER)
+  expect((await a.call('change', [{ address: FADER, value: 1 }])).value.ok).toBe(true)
+  await vi.waitFor(() => expect(pc.seen.held[FADER]).toBe('앞 태블릿'))
+  expect(a.seen.held[FADER]).toBeUndefined()
+  expect((await pc.call('change', [{ address: FADER, value: 2 }])).value.text).toContain(
+    '앞 태블릿',
+  )
+  const mute = [{ address: '/ch/04/mix/on', value: false }]
+  expect((await pc.call('change', mute)).value.ok).toBe(true)
+  await vi.waitFor(
+    async () =>
+      expect((await pc.call('change', [{ address: FADER, value: 2 }])).value.ok).toBe(true),
+    { timeout: 4000, interval: 200 },
+  )
+  // 거절된 변경은 남의 손을 묶지 않는다
+  const main = '/main/st/mix/fader'
+  expect((await a.call('change', [{ address: main, value: -1 }])).value.text).toContain('관리자만')
+  expect((await pc.call('change', [{ address: main, value: -1 }])).value.text ?? '').not.toContain(
+    '조작하는 중',
+  )
+})
+
+test('신고자는 보기와 신고만 할 수 있다', async () => {
+  const r = await tablet('안내석', REPORTER)
+  await vi.waitFor(() => expect(r.seen.values[FADER]).toBeDefined())
+  const before = sim.writes.length
+  const tries: [string, ...unknown[]][] = [
+    ['change', [{ address: '/ch/01/mix/on', value: false }], true],
+    ['undo', 1, true],
+    ['restore', 1],
+    ['takeSnapshot', 'x'],
+    ['applyProposal', 1, 0, false, true],
+    ['ask', '안녕', false],
+    ['connect', '127.0.0.1'],
+    ['saveLimits', {}],
+    ['exportAll'],
+    ['savePin', 'admin', '999999'],
+    ['setRemote', false],
+    ['kick', 1],
+    ['closeReport', 1],
+    ['login', 'x', ADMIN],
+    ['constructor'],
+  ]
+  for (const t of tries) expect((await r.call(...t)).error, t[0]).toContain('보기만')
+  expect(sim.writes.length).toBe(before)
+
+  const helper = await tablet('앞 태블릿', HELPER)
+  expect((await r.call('report', ' 뒤쪽이 잘 안 들려요 ')).error).toBeUndefined()
+  await vi.waitFor(() => expect(helper.seen.reports).toHaveLength(1))
+  expect(helper.seen.reports[0]).toMatchObject({ who: '안내석', text: '뒤쪽이 잘 안 들려요' })
+  await helper.call('closeReport', helper.seen.reports[0].id)
+  await vi.waitFor(() => expect(pc.seen.reports).toEqual([]))
+  for (const t of ['chat', 'log', 'reports', 'remote']) expect(r.seen.kinds.has(t), t).toBe(false)
+})
+
+test('PIN 없이는 아무것도 볼 수 없고, 5번 틀리면 잠긴다', async () => {
+  const x = await open(server.remoteURL()!)
+  expect((await x.call('change', [{ address: FADER, value: 1 }])).error).toContain('PIN을 먼저')
+  expect((await x.call('history')).error).toContain('PIN을 먼저')
+  expect((await x.call('resume', '없는 값')).value).toBe(false)
+  expect((await x.call('login', ' ', HELPER)).error).toContain('이름')
+  const wrong = await Promise.all(Array.from({ length: 7 }, () => x.call('login', 'x', '0000')))
+  expect(wrong.filter((r) => r.error!.includes('맞지 않'))).toHaveLength(5)
+  expect((await x.call('login', 'x', HELPER)).error).toContain('1분')
+  expect([...x.seen.kinds].toSorted()).toEqual(['login', 'reply'])
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61_000 })
+  expect((await x.call('login', 'x', HELPER)).error).toBeUndefined()
+})
+
+test('다시 들어올 때는 PIN이 필요 없고, 12시간이 지나거나 끊으면 끝난다', async () => {
+  const a = await tablet('앞 태블릿', HELPER)
+  const twin = await tablet('앞 태블릿', HELPER)
+  const pretender = await tablet('방송실 PC', HELPER)
+  expect([twin.seen.me!.name, pretender.seen.me!.name]).toEqual(['앞 태블릿 2', '방송실 PC 2'])
+  const back = await open(server.remoteURL()!)
+  expect((await back.call('resume', a.token)).value).toBe(true)
+  expect(back.seen.me).toEqual({ name: '앞 태블릿', role: 'volunteer', local: false })
+
+  await vi.waitFor(() => expect(pc.seen.remote!.devices).toHaveLength(3))
+  expect(JSON.stringify(pc.seen.remote)).not.toContain(a.token)
+  await pc.call('kick', pc.seen.remote!.devices.find((d) => d.name === '앞 태블릿')!.id)
+  await vi.waitFor(() => expect([a.seen.closed, back.seen.closed]).toEqual([4001, 4001]))
+  expect((await (await open(server.remoteURL()!)).call('resume', a.token)).value).toBe(false)
+
+  // PIN 을 바꾸면 그 역할로 들어온 기기는 다시 넣어야 한다
+  await pc.call('savePin', 'volunteer', '8642')
+  await vi.waitFor(() => expect(twin.seen.closed).toBe(4001))
+
+  const admin = await tablet('관리자 폰', ADMIN)
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 12 * 3600_000 })
+  void admin.call('history')
+  await vi.waitFor(() => expect(admin.seen.closed).toBe(4001))
+})
+
+test('API 키와 PIN, 원격 켜기는 PC 에서만, 나머지 설정은 원격 관리자도 할 수 있다', async () => {
+  const admin = await tablet('관리자 폰', ADMIN)
+  for (const t of [
+    ['saveAiKey', 'claude', 'sk-x'],
+    ['savePin', 'reporter', ''],
+    ['setRemote', false],
+  ] as [string, ...unknown[]][])
+    expect((await admin.call(...t)).error, t[0]).toContain('방송실 PC에서만')
+  expect((await admin.call('exportAll')).value).toContain('sorijigi')
+  const helper = await tablet('앞 태블릿', HELPER)
+  expect((await helper.call('exportAll')).error).toContain('관리자만')
+  expect(helper.seen.remote).toBeUndefined()
+})
+
+test('PIN 규칙, 끄고 켜기, 다시 켰을 때 이어지기', async () => {
+  expect((await pc.call('savePin', 'admin', '1234')).error).toContain('6–12')
+  expect((await pc.call('savePin', 'reporter', HELPER)).error).toContain('다른 PIN')
+  expect((await pc.call('savePin', '__proto__', '123456')).error).toContain('모르는')
+  expect(db.getSetting('pins')).not.toContain(ADMIN)
+  const a = await tablet('앞 태블릿', HELPER)
+  const url = server.remoteURL()!
+  await pc.call('setRemote', false)
+  await vi.waitFor(() => expect(a.seen.closed).toBeTruthy())
+  expect(server.remoteURL()).toBeUndefined()
+  await expect(fetch(url)).rejects.toThrow()
+  await pc.call('setRemote', true)
+  server.close()
+  await boot()
+  expect(server.remoteURL()).toBeTruthy()
+  await tablet('앞 태블릿', HELPER)
+  for (const role of ['admin', 'volunteer', 'reporter']) await pc.call('savePin', role, '')
+  await pc.call('setRemote', false)
+  expect((await pc.call('setRemote', true)).error).toContain('먼저')
+})
+
+test('교회 안쪽 주소와 이 서버가 내준 화면만 받는다', async () => {
+  const yes = ['192.168.0.7', '10.1.2.3', '172.16.0.1', '172.31.9.9', '127.0.0.1']
+  for (const ip of yes) expect(isLan(ip), ip).toBe(true)
+  for (const ip of ['8.8.8.8', '172.32.0.1', '192.169.0.1', '100.64.0.1', '', '::1'])
+    expect(isLan(ip), ip).toBe(false)
+  const url = server.remoteURL()!
+  const bad = new WebSocket(url.replace('http', 'ws'), { origin: 'http://example.com' })
+  expect(String((await once(bad, 'error'))[0])).toContain('401')
+  // 남의 이름 주소가 이 PC 를 가리키게 꾸민 경우
+  const { port } = new URL(url)
+  const req = request({
+    port,
+    host: '127.0.0.1',
+    headers: {
+      host: `evil.test:${port}`,
+      origin: `http://evil.test:${port}`,
+      connection: 'Upgrade',
+      upgrade: 'websocket',
+      'sec-websocket-version': '13',
+      'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+    },
+  }).end()
+  const [res] = await once(req, 'response')
+  expect(res.statusCode).toBe(401)
+})
