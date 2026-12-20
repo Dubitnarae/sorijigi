@@ -319,12 +319,29 @@ export async function diagnose(
         text: '어느 채널이 보컬인지 알 수 없습니다. 관리자가 채널 맵에서 종류를 “보컬”로 골라 주면 진단할 수 있습니다.',
       }
     const off = singers.filter((s) => mutedBy(values, number(s.id)).length)
-    const note = off.length ? `꺼져 있는 보컬: ${off.map((s) => name(s.id)).join(', ')}` : ''
+    // DCA 하나가 여러 명을 끄는 일이 많아 꺼진 이유끼리 모은다
+    const reasons = new Map<string, string[]>()
+    for (const { id } of off) {
+      const why = mutedBy(values, number(id)).join(', ')
+      reasons.set(why, [...(reasons.get(why) ?? []), name(id)])
+    }
+    const list = [...reasons].map(([why, who]) => `${why}: ${who.join(', ')}`).join('\n')
+    const note = list && `꺼져 있는 보컬\n${list}`
     const voices = playing(SINGERS).slice(0, ITEMS)
-    if (!voices.length)
+    if (!voices.length) {
+      const silent = '소리가 들어오지 않습니다. 마이크 전원과 배터리를 확인해 주세요.'
+      if (!off.length) return { text: `보컬 마이크에서 ${silent}` }
+      const all = off.length === singers.length
       return {
-        text: `소리가 들어오는 보컬이 없습니다. 마이크 전원과 배터리를 확인해 주세요.\n${note}`.trim(),
+        text: [
+          `${all ? '보컬이 모두' : '보컬 일부가'} 꺼져 있습니다. 뮤트를 먼저 풀고, 그래도 묻히면 다시 눌러 주세요.`,
+          list,
+          !all && `켜져 있는 보컬에서는 ${silent}`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
       }
+    }
     const band = playing(BAND)
     // 반주만 묶인 DCA 가 있으면 채널을 하나씩 건드리지 않는다
     const groups = [1, 2, 3, 4, 5, 6, 7, 8]

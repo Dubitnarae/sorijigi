@@ -119,6 +119,28 @@ test('인터넷과 AI 없이: 누르면 카드가 뜨고, 승인해야 바뀌고
   expect((await pc.call('ask', '안녕', false)).error).toContain('모델')
 })
 
+test('보컬이 묻혀요: 꺼져 있으면 마이크 전원보다 꺼진 이유를 먼저 알린다', async () => {
+  for (const n of [3, 4, 5]) sim.set(`/ch/0${n}/grp/dca`, 0b10000)
+  sim.set('/ch/06/mix/on', false)
+  sim.set('/dca/5/on', false)
+  await play('normal')
+  const item = await press('buried')
+  expect(item.text).toMatch(/^보컬이 모두 꺼져 있습니다/)
+  expect(item.text).toContain('DCA 5 뮤트: 채널 3 인도자, 채널 4 보컬 1, 채널 5 보컬 2')
+  expect(item.text).toContain('채널 뮤트: 채널 6 보컬 3')
+  expect(item.text).not.toContain('배터리')
+  // 켜져 있는데 소리가 없는 보컬이 섞여 있으면 그것도 뒤에 알린다
+  await strip('ch/20', { name: '새신자', kind: '보컬' })
+  const some = (await press('buried')).text
+  expect(some).toMatch(/^보컬 일부가 꺼져 있습니다[^]*배터리/)
+  // 하나라도 들리면 카드를 주고 꺼진 이유는 함께 적는다
+  sim.set('/ch/06/mix/on', true)
+  await play('normal', 100)
+  const card = await press('buried')
+  expect(card.proposal).toBeTruthy()
+  expect(card.text).toContain('DCA 5 뮤트')
+})
+
 test('잘 안 들려요: 채널을 되묻고, 꺼짐·내려감·무신호를 구분한다', async () => {
   const asked = await press('quiet', '뒤')
   expect(asked.rule!.targets).toContainEqual({ id: 'ch/04', label: '채널 4 보컬 1' })
