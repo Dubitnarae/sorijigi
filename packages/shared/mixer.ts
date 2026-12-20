@@ -31,7 +31,8 @@ export const PC_NAME = '방송실 PC'
 export type Me = Who & { local: boolean; support?: boolean }
 export const SUPPORT_NAME = '원격 지원'
 export type SupportState = {
-  stage: 'starting' | 'on'
+  /** retrying: 한 번 이상 실패해 다시 여는 중 */
+  stage: 'starting' | 'retrying' | 'on'
   /** 열쇠가 든 주소. 이것만 있으면 들어올 수 있다 */
   url: string
   until: number

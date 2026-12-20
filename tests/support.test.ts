@@ -15,6 +15,8 @@ let db: Db
 let server: Awaited<ReturnType<typeof startServer>>
 let lose: () => void
 let tunnels: { closed: boolean }[]
+let failures: number
+let tries: number
 
 async function open(url: string, origin = url) {
   const ws = new WebSocket(url.replace('http', 'ws'), { origin })
@@ -73,6 +75,7 @@ beforeEach(async () => {
   db = openDb(':memory:')
   db.setSetting('mixerIp', '127.0.0.1')
   tunnels = []
+  failures = tries = 0
   server = await startServer({
     db,
     uiDir: '.',
@@ -83,6 +86,8 @@ beforeEach(async () => {
     find: async () => [],
     secret: { seal: (t) => t, open: (t) => t },
     openTunnel: async (port, onLost) => {
+      tries++
+      if (failures-- > 0) throw new Error('연결이 끊김')
       const t = { closed: false }
       tunnels.push(t)
       lose = onLost
@@ -214,6 +219,28 @@ test('끝내거나 한 시간이 지나거나 터널이 끊기면 바로 닫힌�
     vi.useRealTimers()
   }
   expect(tunnels[2].closed).toBe(true)
+})
+
+test('못 열면 두 번 더 해 보고, 기다리는 사이 끝내면 그만둔다', { timeout: 15_000 }, async () => {
+  failures = 2
+  const request = begin()
+  await vi.waitFor(() => expect(pc.seen.support?.stage).toBe('retrying'))
+  expect((await (await request).ask()).status).toBe(200)
+  expect(tries).toBe(3)
+  await pc.call('stopSupport')
+
+  tries = 0
+  failures = 99
+  expect((await pc.call('startSupport', 'x', false)).error).toContain('끊김')
+  expect(tries).toBe(3)
+  await vi.waitFor(() => expect(pc.seen.support).toBeNull())
+
+  tries = 0
+  const again = pc.call('startSupport', 'x', false)
+  await vi.waitFor(() => expect(pc.seen.support?.stage).toBe('retrying'))
+  await pc.call('stopSupport')
+  expect((await again).error).toBeUndefined()
+  expect(tries).toBe(1)
 })
 
 test('이름 가리기는 숫자와 프로그램 낱말을 건드리지 않는다', () => {

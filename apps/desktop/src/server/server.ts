@@ -59,6 +59,8 @@ const MAX_REPORTS = 20
 const KICKED = 4001
 const SUPPORT_MS = 3600_000
 const GOODBYE_MS = 500
+const SUPPORT_TRIES = 3
+const RETRY_MS = 2000
 const SUPPORT_BODY = 64 * 1024
 const SUPPORT_LOG = 200 // 처음 훑을 때 주는 기록 줄 수
 const ALERT_MS = 250
@@ -348,12 +350,14 @@ export async function startServer({
     until: number
     timer: NodeJS.Timeout
     tunnel?: Tunnel
+    /** 여는 데 실패한 횟수 */
+    failed: number
   }
   let support: Support | undefined
   const supportState = (): SupportState | null =>
     support
       ? {
-          stage: support.tunnel ? 'on' : 'starting',
+          stage: support.tunnel ? 'on' : support.failed ? 'retrying' : 'starting',
           url: support.tunnel ? `${support.tunnel.url}/#${support.key.text}` : '',
           until: support.until,
           watching: [...peers].filter((p) => p.me?.support).length,
@@ -377,6 +381,7 @@ export async function startServer({
       wss: wssSupport,
       key: supportKey(),
       names,
+      failed: 0,
       until: Date.now() + SUPPORT_MS,
       timer: setTimeout(() => stopSupport('시간이 다 됨'), SUPPORT_MS),
     }
@@ -391,12 +396,23 @@ export async function startServer({
     try {
       server.listen(0, '127.0.0.1')
       await once(server, 'listening')
-      const tunnel = await openTunnel((server.address() as { port: number }).port, () => {
-        if (support === mine) stopSupport('인터넷 연결이 끊김')
-      })
-      // 여는 사이에 끝냈으면 바로 닫는다
-      if (support !== mine) return tunnel.close()
-      mine.tunnel = tunnel
+      const { port } = server.address() as { port: number }
+      while (!mine.tunnel)
+        try {
+          const tunnel = await openTunnel(port, () => {
+            if (support === mine) stopSupport('인터넷 연결이 끊김')
+          })
+          // 여는 사이에 끝냈으면 바로 닫는다
+          if (support !== mine) return tunnel.close()
+          mine.tunnel = tunnel
+        } catch (e) {
+          if (support !== mine) return
+          log.add('support-fail', { error: scrub((e as Error).message) })
+          if (++mine.failed >= SUPPORT_TRIES) throw e
+          tellSupport()
+          await new Promise((r) => setTimeout(r, RETRY_MS))
+          if (support !== mine) return
+        }
     } catch (e) {
       if (support === mine) stopSupport('열지 못함')
       throw e

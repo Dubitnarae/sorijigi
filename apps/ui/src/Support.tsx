@@ -69,6 +69,9 @@ export function Support() {
         </form>
       )}
       {support?.stage === 'starting' && <p role="status">링크를 만드는 중입니다(최대 45초).</p>}
+      {support?.stage === 'retrying' && (
+        <p role="status">연결이 잘 안 되어 다시 시도하는 중입니다. 그대로 기다려 주세요.</p>
+      )}
       {support?.stage === 'on' && (
         <>
           <p>
