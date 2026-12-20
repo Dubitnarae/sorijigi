@@ -20,6 +20,7 @@ export const SCALES = {
   f: { ...x.eqFreq, steps: 201 },
   g: { ...x.eqGain, steps: 121 },
   q: { ...x.eqQ, steps: 72 },
+  pan: { ...x.pan, steps: 101 },
 }
 
 const DRAG_MS = 120
@@ -29,6 +30,7 @@ export function Slider(p: {
   scale: keyof typeof SCALES
   disabled?: boolean
   vertical?: boolean
+  className?: string
 }) {
   const { address } = p
   const scale = SCALES[p.scale]
@@ -65,7 +67,7 @@ export function Slider(p: {
   return (
     <input
       type="range"
-      className={p.vertical ? 'vertical' : ''}
+      className={p.vertical ? 'vertical' : p.className}
       min={0}
       max={last}
       value={shown === undefined ? 0 : Math.round(scale.toOsc(shown) * last)}

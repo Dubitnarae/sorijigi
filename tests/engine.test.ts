@@ -141,6 +141,23 @@ test('쓰기가 한 번 빠지면 다시 보내고, 계속 빠지면 실패로 �
   expect(engine.history()[0]).toMatchObject({ result: 'failed' })
 })
 
+test('팬은 한도 없이 움직이고 되돌릴 수 있지만, AI 제안과 메인은 안 된다', async () => {
+  const PAN = '/ch/04/mix/pan'
+  engine.service = true
+  const r = await put(PAN, -60, helper)
+  if (!r.ok) throw new Error(r.text)
+  expect(sim.get(PAN)).toBeCloseTo(-60)
+  expect((await engine.undo(helper, r.entry!.id)).ok).toBe(true)
+  expect(sim.get(PAN)).toBeCloseTo(0)
+  const items = [{ address: PAN, value: 20 }]
+  expect(await engine.apply({ who: admin, source: 'proposal', items })).toMatchObject({
+    ok: false,
+    need: 'no',
+  })
+  expect((await put('/main/st/mix/pan', 20)).ok).toBe(false)
+  expect((await put('/ch/10/mix/pan', 20, helper)).ok).toBe(false) // 보호된 채널
+})
+
 test('찌그러지고 있는 입력은 게인을 올릴 수 없고 내릴 수는 있다', async () => {
   expect(await put('/headamp/008/gain', 26)).toMatchObject({ ok: false, need: 'no' })
   expect((await put('/headamp/008/gain', 22)).ok).toBe(true)

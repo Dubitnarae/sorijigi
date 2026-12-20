@@ -11,6 +11,7 @@ export type Kind =
   | 'eqShape'
   | 'hpf'
   | 'hpon'
+  | 'pan'
   | 'on'
   | 'muteGroup'
   | 'main'
@@ -26,6 +27,7 @@ const PATTERNS: [RegExp, Kind][] = [
   [/^\/ch\/\d\d\/preamp\/hpf$/, 'hpf'],
   [/^\/ch\/\d\d\/preamp\/hpon$/, 'hpon'],
   [/^\/(ch|bus|mtx)\/\d\d\/mix\/on$|^\/ch\/\d\d\/mix\/\d\d\/on$|^\/dca\/\d\/on$/, 'on'],
+  [/^\/(ch|bus)\/\d\d\/mix\/pan$/, 'pan'],
   [/^\/config\/mute\/\d$/, 'muteGroup'],
   [/^\/main\/st\/mix\/(fader|on)$/, 'main'],
   [/^\/headamp\/\d{3}\/phantom$/, 'phantom'],
@@ -71,6 +73,8 @@ function locked(kind: Kind | undefined, c: Check): Verdict {
     if (c.service) return no(`예배 모드에서는 ${what}을 바꿀 수 없습니다.`)
     if (c.role !== 'admin') return no(`${what}은 관리자만 바꿀 수 있습니다.`)
   }
+  if (kind === 'pan' && c.source === 'proposal')
+    return no('좌우 위치(팬)는 AI 제안으로 바꿀 수 없습니다.')
   if (c.isProtected) {
     if (c.source === 'proposal') return no('보호 표시된 채널이라 AI 제안으로 바꿀 수 없습니다.')
     if (c.role !== 'admin') return no('보호 표시된 채널이라 관리자만 바꿀 수 있습니다.')
@@ -106,6 +110,8 @@ export function check(c: Check): Verdict {
   }
 
   switch (kind!) {
+    case 'pan':
+      return // 소리 크기가 거의 그대로라 한도를 두지 않는다
     case 'on':
       return c.to ? confirm('소리를 켭니다. 열린 마이크는 삐 소리가 날 수 있습니다.') : undefined
     case 'muteGroup':

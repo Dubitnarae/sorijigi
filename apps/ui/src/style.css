@@ -268,8 +268,8 @@ main.syncing {
   box-sizing: border-box;
   flex: 1 0 66px;
   max-width: 150px;
-  display: grid;
-  grid-template-rows: auto minmax(200px, 1fr) auto auto auto;
+  display: flex;
+  flex-direction: column;
   gap: 6px;
   padding: 4px 2px;
   border-radius: 8px;
@@ -400,6 +400,7 @@ main.syncing {
   display: flex;
   justify-content: center;
   gap: 2px;
+  flex: 1 0 200px;
   /* 슬라이더의 원래 길이가 줄 높이를 밀어내지 않게 한다 */
   contain: size;
 }
@@ -407,6 +408,72 @@ main.syncing {
 /* 좁으면 레벨 막대 대신 슬라이더 여백이 줄게 한다 */
 .fader .meter {
   flex: none;
+}
+
+.pan {
+  flex: none;
+  height: 48px;
+  overflow: hidden;
+  font-size: 12px;
+}
+
+/* 가운데 금이 있는 좌우 막대 */
+.pan .panner {
+  appearance: none;
+  display: block;
+  width: calc(100% - 4px);
+  margin: 0 2px;
+  background:
+    linear-gradient(#8a919c, #8a919c) center / 2px 16px no-repeat,
+    linear-gradient(#0d0f12, #0d0f12) center / 100% 6px no-repeat;
+}
+
+.panner::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 26px;
+  border: 1px solid #0d0f12;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #e4e8ee 38%, var(--c) 38% 62%, #c3c9d2 62%);
+}
+
+.panner::-moz-range-thumb {
+  width: 14px;
+  height: 26px;
+  border: 1px solid #0d0f12;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #e4e8ee 38%, var(--c) 38% 62%, #c3c9d2 62%);
+}
+
+.panner:focus-visible {
+  outline: 2px solid #8fb4f0;
+  border-radius: 5px;
+}
+
+.panner:disabled {
+  opacity: 0.5;
+}
+
+/* 페이더로 보내는 양을 조절하는 동안은 바탕색을 바꿔 메인 음량과 헷갈리지 않게 한다 */
+.sending-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 12px;
+  border: 1px solid #ffb454;
+  border-radius: 8px;
+  background: #4a3517;
+}
+
+.sending .strip {
+  background: #3a2d18;
+}
+
+.sending .pan {
+  display: none;
 }
 
 .fader input {
@@ -731,6 +798,7 @@ dialog button {
 
 .toast {
   position: fixed;
+  z-index: 4;
   left: 50%;
   bottom: 24px;
   translate: -50%;
@@ -1011,6 +1079,13 @@ input.vertical {
     flex: none;
   }
 
+  .rail > button {
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   /* 되돌리기가 화면 밖으로 밀리지 않게 뮤트 그룹을 뒤에 둔다 */
   .rail > div {
     order: 1;
@@ -1081,12 +1156,14 @@ input.vertical {
   }
 
   .side .strip {
+    display: grid;
     max-width: none;
     grid-template: auto / minmax(0, 1fr) auto auto 72px;
     align-items: center;
   }
 
-  .side .fader {
+  .side .fader,
+  .side .pan {
     display: none;
   }
 }

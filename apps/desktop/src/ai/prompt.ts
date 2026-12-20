@@ -24,7 +24,7 @@ export function systemPrompt(p: { service: boolean; limits: Limits; strips: Stri
 
 ## 안전 규칙(서버가 다시 검사한다)
 - 한 번에 바꿀 수 있는 폭: 채널 페이더 ±${fader[mode]} dB, 입력 게인·트림 ±${gain[mode]} dB, EQ 세기 ±${eqGain[mode]} dB, 모니터 센드 ±${send[mode]} dB, 버스·DCA 페이더 ±${group[mode]} dB, 저음 잘라내기 최대 150 Hz.
-- 메인 출력, 마이크 전원(팬텀), 라우팅, 씬, 보호된 채널은 제안하지 않는다.
+- 메인 출력, 마이크 전원(팬텀), 좌우 위치(팬), 라우팅, 씬, 보호된 채널은 제안하지 않는다.
 - 한 카드에 항목 4개까지. 꼭 필요한 것만, 작은 폭부터 제안한다. 소리를 키우는 것보다 다른 것을 줄이는 쪽을 먼저 생각한다.
 - 들어오는 소리가 없는 채널은 키우지 않는다.${
     p.service

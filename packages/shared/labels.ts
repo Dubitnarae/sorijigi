@@ -18,6 +18,7 @@ const FIXED: Record<string, string> = {
   'mix/fader': '페이더',
   fader: '페이더',
   'mix/on': '소리',
+  'mix/pan': '좌우 위치(팬)',
   on: '소리',
   'preamp/trim': '디지털 게인(트림)',
   'preamp/hpon': '저음 잘라내기(하이패스 필터)',
@@ -56,5 +57,7 @@ export function valueText(address: string, v: Value): string {
   if (typeof v === 'string') return v
   if (/\/(fader|level|gain|trim|g)$/.test(address)) return `${dbText(v)} dB`
   if (/\/(f|hpf)$/.test(address)) return hzText(v)
+  if (address.endsWith('/pan'))
+    return Math.round(v) ? `${v < 0 ? '왼쪽' : '오른쪽'} ${Math.abs(Math.round(v))}` : '가운데'
   return String(+v.toFixed(1))
 }

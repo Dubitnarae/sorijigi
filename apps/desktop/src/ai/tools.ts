@@ -143,7 +143,9 @@ export function overview(c: Context) {
 function settings(c: Context, id: string, sends: boolean) {
   const out: Values = {}
   for (const [address, v] of Object.entries(c.values)) {
-    if (!address.startsWith(`/${id}/`) || !kindOf(address)) continue
+    const kind = kindOf(address)
+    // 팬은 제안할 수 없으므로 알려 주지 않는다
+    if (!address.startsWith(`/${id}/`) || !kind || kind === 'pan') continue
     if (!sends && /\/mix\/\d\d\//.test(address)) continue
     out[address] = round(v)
   }

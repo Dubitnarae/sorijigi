@@ -75,7 +75,15 @@ function Ticks() {
   )
 }
 
-function Strip({ id, picked, onPick }: { id: string; picked?: boolean; onPick?: () => void }) {
+/** bus 가 있으면 페이더와 버튼이 그 버스로 보내는 양을 조절한다(Sends on Faders) */
+function Strip(p: {
+  id: string
+  bus?: string
+  main?: boolean
+  picked?: boolean
+  onPick?: () => void
+}) {
+  const { id, bus, onPick } = p
   const name = useName(id)
   const color = useValue(`/${id}/config/color`)
   const guarded = useStore((s) => s.shared.strips.some((x) => x.id === id && x.protected))
@@ -83,10 +91,13 @@ function Strip({ id, picked, onPick }: { id: string; picked?: boolean; onPick?: 
     id.startsWith('ch') ? mutedBy(s.values, Number(id.slice(3))).join(', ') : '',
   )
   const mix = id.startsWith('dca') ? `/${id}` : `/${id}/mix`
+  const fader = bus ? `${mix}/${bus}/level` : `${mix}/fader`
   const kind = id.split('/')[0]
   const isMain = kind === 'main'
   return (
-    <section className={`strip c-${color} ${picked ? 'picked' : ''} ${isMain ? 'main-strip' : ''}`}>
+    <section
+      className={`strip c-${color} ${p.picked ? 'picked' : ''} ${p.main ? 'main-strip' : ''}`}
+    >
       <button
         className="scribble"
         disabled={!onPick}
@@ -96,9 +107,20 @@ function Strip({ id, picked, onPick }: { id: string; picked?: boolean; onPick?: 
         <small>{isMain ? '메인' : Number(id.split('/')[1])}</small>
         <span>{name || (isMain ? 'LR' : '–')}</span>
       </button>
+      {/* 팬이 없는 줄도 자리를 비워 두어 페이더 높이를 맞춘다 */}
+      {!bus && (
+        <div className="pan">
+          {(kind === 'ch' || kind === 'bus') && (
+            <>
+              <Slider address={`${mix}/pan`} scale="pan" className="panner" />
+              <ValueText address={`${mix}/pan`} />
+            </>
+          )}
+        </div>
+      )}
       <div className="fader">
         <Ticks />
-        <Slider address={`${mix}/fader`} scale="fader" vertical />
+        <Slider key={fader} address={fader} scale={bus ? 'send' : 'fader'} vertical />
         {isMain ? (
           <>
             <Meter group="main" index={0} />
@@ -110,12 +132,16 @@ function Strip({ id, picked, onPick }: { id: string; picked?: boolean; onPick?: 
           )
         )}
       </div>
-      <ValueText address={`${mix}/fader`} />
+      <ValueText address={fader} />
       <small className="note" title={why}>
         {guarded && '🔒'}
         {why && why !== '채널 뮤트' && '묶음에서 꺼짐'}
       </small>
-      <Toggle address={`${mix}/on`} on="소리 남" off="뮤트" bad={false} />
+      {bus ? (
+        <Toggle address={`${mix}/${bus}/on`} on="보냄" off="안 보냄" bad={false} />
+      ) : (
+        <Toggle address={`${mix}/on`} on="소리 남" off="뮤트" bad={false} />
+      )}
     </section>
   )
 }
@@ -276,6 +302,11 @@ function Input({ id }: { id: string }) {
         <Slider address={`/${id}/preamp/trim`} scale="trim" />
         <ValueText address={`/${id}/preamp/trim`} />
       </Row>
+      <Row text="좌우 위치(팬)">
+        <button onClick={() => change([{ address: `/${id}/mix/pan`, value: 0 }])}>가운데로</button>
+        <Slider address={`/${id}/mix/pan`} scale="pan" />
+        <ValueText address={`/${id}/mix/pan`} />
+      </Row>
       <Row text="저음 잘라내기(하이패스)">
         <Toggle address={`/${id}/preamp/hpon`} on="켜짐" off="꺼짐" />
         <Slider address={`/${id}/preamp/hpf`} scale="hpf" />
@@ -373,11 +404,32 @@ function Overview(p: {
 }
 
 /** 무엇을 보고 있는지. 믹서와 상세 탭이 함께 쓴다 */
-export type View = { bank: string; picked: string }
+export type View = {
+  bank: string
+  picked: string
+  /** 페이더로 보내는 양을 조절할 버스(01–16). 비면 첫 모니터 버스 */
+  bus: string
+  sending: boolean
+}
 type ViewProps = { view: View; setView: (v: View) => void }
 
+function BusOption({ bus }: { bus: string }) {
+  const name = useName(`bus/${bus}`)
+  return (
+    <option value={bus}>
+      버스 {Number(bus)} {name}
+    </option>
+  )
+}
+
 export function Mixer({ view, setView, onDetail }: ViewProps & { onDetail: () => void }) {
-  const banks = { ...useGroups(), ...BANKS }
+  const all = { ...useGroups(), ...BANKS }
+  const monitor = useStore((s) => s.shared.strips.find((x) => x.kind === '모니터')?.id.slice(4))
+  const bus = view.sending ? view.bus || monitor || '01' : undefined
+  // 보내는 양은 채널에만 있다
+  const banks = bus
+    ? Object.fromEntries(Object.entries(all).filter(([, list]) => list[0].startsWith('ch')))
+    : all
   const first = isPhone() ? Object.keys(banks)[0] : Object.keys(BANKS)[0]
   // 신고자에게는 상세 탭이 없다
   const canOpen = useStore((s) => s.me?.role !== 'reporter')
@@ -385,24 +437,40 @@ export function Mixer({ view, setView, onDetail }: ViewProps & { onDetail: () =>
   const bank = view.bank in banks ? view.bank : first
   return (
     <div className="mixer">
-      <Overview banks={banks} bank={bank} onBank={(b) => setView({ ...view, bank: b })} />
-      <div className="strips">
+      <div>
+        <Overview banks={banks} bank={bank} onBank={(b) => setView({ ...view, bank: b })} />
+        {bus && (
+          <div className="sending-bar">
+            <label>
+              보내는 곳{' '}
+              <select value={bus} onChange={(e) => setView({ ...view, bus: e.target.value })}>
+                {ids('bus', 1, 16).map((b) => (
+                  <BusOption key={b} bus={b.slice(4)} />
+                ))}
+              </select>
+            </label>
+            <button onClick={() => setView({ ...view, sending: false })}>끝내기</button>
+          </div>
+        )}
+      </div>
+      <div className={`strips ${bus ? 'sending' : ''}`}>
         {banks[bank].map((id) => (
           <Strip
             key={id}
             id={id}
+            bus={bus}
             picked={id === view.picked}
             onPick={
               id.startsWith('dca') || !canOpen
                 ? undefined
                 : () => {
-                    setView({ bank, picked: id })
+                    setView({ ...view, bank, picked: id })
                     onDetail()
                   }
             }
           />
         ))}
-        <Strip id="main/st" />
+        <Strip key={bus} id={bus ? `bus/${bus}` : 'main/st'} main />
       </div>
     </div>
   )
@@ -417,13 +485,13 @@ export function DetailPage({ view, setView }: ViewProps) {
     : Object.keys(fixed).find((b) => fixed[b].includes(picked))!
   const list = banks[bank]
   const at = list.indexOf(picked)
-  const go = (n: number) => setView({ bank, picked: list[n] })
+  const go = (n: number) => setView({ ...view, bank, picked: list[n] })
   return (
     <div className="mixer">
       <Overview
         banks={banks}
         bank={bank}
-        onBank={(b) => setView({ bank: b, picked: banks[b][at] ?? banks[b][0] })}
+        onBank={(b) => setView({ ...view, bank: b, picked: banks[b][at] ?? banks[b][0] })}
       />
       <div className="with-side">
         <div className="side">

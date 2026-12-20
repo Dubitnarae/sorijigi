@@ -115,17 +115,26 @@ function StatusBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
 }
 
 /** 어느 탭에서나 보이는 왼쪽 줄. 휴대폰에서는 위쪽 한 줄 */
-function Rail({ mixing }: { mixing: boolean }) {
+function Rail(p: { mixing: boolean; sending: boolean; onSending: () => void }) {
   const role = useStore((s) => s.me?.role)
   const ready = useStore((s) => s.online && s.status?.phase === 'ready')
   return (
-    <aside className={`rail ${mixing ? 'mixing' : ''}`} aria-label="빠른 조작">
+    <aside className={`rail ${p.mixing ? 'mixing' : ''}`} aria-label="빠른 조작">
       {/* 다 읽기 전에는 만질 수 없게 한다 */}
       <div inert={!ready}>
         <MuteGroups />
       </div>
       <ServiceButton />
       {role && role !== 'reporter' && <UndoButton />}
+      {role && role !== 'reporter' && (
+        <button
+          aria-pressed={p.sending}
+          title="페이더로 모니터·효과 버스에 보내는 양을 조절합니다(Sends on Faders)"
+          onClick={p.onSending}
+        >
+          모니터 보내기
+        </button>
+      )}
     </aside>
   )
 }
@@ -219,7 +228,12 @@ function Alerts() {
 
 export function App() {
   const [tab, setTab] = useState<Tab>('믹서')
-  const [view, setView] = useState<View>({ bank: '', picked: 'ch/01' })
+  const [view, setView] = useState<View>({
+    bank: '',
+    picked: 'ch/01',
+    bus: '',
+    sending: false,
+  })
   const phase = useStore((s) => (s.online ? s.status?.phase : undefined))
   const toast = useStore((s) => s.toast)
   const role = useStore((s) => s.me?.role)
@@ -243,7 +257,15 @@ export function App() {
       <Reports onAsk={() => setTab('대화')} />
       {/* 다 읽기 전에는 만질 수 없게 한다 */}
       <div className={`with-chat ${shown === '대화' ? 'talking' : ''}`}>
-        <Rail mixing={shown === '믹서' || shown === '상세'} />
+        <Rail
+          mixing={shown === '믹서' || shown === '상세'}
+          sending={shown === '믹서' && view.sending}
+          onSending={() => {
+            // 다른 탭에서 누르면 믹서로 가서 켠다
+            setView({ ...view, sending: shown !== '믹서' || !view.sending })
+            setTab('믹서')
+          }}
+        />
         <main inert={phase === 'syncing' && shown !== '설정'} className={phase}>
           {mixing &&
             (phase && phase !== 'offline' ? (

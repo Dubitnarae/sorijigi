@@ -84,7 +84,7 @@ export type Snapshot = { id: number; at: number; reason: string }
 /** 프리셋에 담는 범위 */
 export const SCOPES = {
   all: '전체',
-  mix: '페이더·뮤트',
+  mix: '페이더·뮤트·팬',
   tone: '게인·음색(EQ)',
   monitor: '모니터로 보내는 양',
 }
