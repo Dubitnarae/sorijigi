@@ -228,8 +228,9 @@ main.syncing {
 }
 
 .fader {
-  display: grid;
-  place-items: center;
+  display: flex;
+  justify-content: center;
+  gap: 2px;
   height: 240px;
 }
 
@@ -241,10 +242,45 @@ input[type='range'] {
   accent-color: #6b8fc7;
 }
 
+/* 아래가 -60 dB, 위가 0 dB */
+.meter {
+  width: 6px;
+  border-radius: 3px;
+  background: #0d0f12;
+  overflow: hidden;
+}
+
+.meter div {
+  height: 100%;
+  transform: scaleY(0);
+  transform-origin: bottom;
+  background: #3fae6b;
+}
+
+.meter div.clip {
+  background: #ff4d42;
+}
+
+.alerts {
+  position: sticky;
+  top: 71px;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 20px;
+  background: #4a3517;
+}
+
+.alerts .feedback {
+  font-weight: 700;
+  color: #ff8a80;
+}
+
 input.vertical {
   writing-mode: vertical-lr;
   direction: rtl;
-  width: 44px;
+  width: 36px;
   height: 100%;
 }
 

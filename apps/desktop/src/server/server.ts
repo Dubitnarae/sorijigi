@@ -6,8 +6,11 @@ import { once } from 'node:events'
 import { extname, join, normalize } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
 import {
+  headampUsers,
+  type Alert,
   type Api,
   type ClientMessage,
+  type MeterFrame,
   type MixerStatus,
   type ServerMessage,
   type Shared,
@@ -18,9 +21,12 @@ import type { Db } from '../db/db.ts'
 import { ChangeEngine } from '../engine/engine.ts'
 import { X32Client } from '../mixer/client.ts'
 import { discover } from '../mixer/discover.ts'
+import { Analysis } from '../state/analysis.ts'
 import { config } from '../state/config.ts'
 
 const FLUSH_MS = 50 // 바뀐 값을 모아서 보내는 간격
+const METER_MS = 66 // 화면 미터는 초당 15번이면 충분하다
+const ALERT_MS = 250
 const REFIND_MS = 10_000
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -28,6 +34,11 @@ const TYPES: Record<string, string> = {
   '.css': 'text/css',
   '.woff2': 'font/woff2',
   '.svg': 'image/svg+xml',
+}
+
+const rounded = (m: MeterFrame): MeterFrame => {
+  const r = (list: number[]) => list.map((v) => Math.round(v))
+  return { ch: r(m.ch), bus: r(m.bus), mtx: r(m.mtx), main: r(m.main) }
 }
 
 type Options = {
@@ -53,11 +64,21 @@ export async function startServer({
   let newValues: Values = {}
   let offlineSince = performance.now()
   const settings = config(db)
+  let analysis = new Analysis()
+  let newMeters = false
+  let alerts: Alert[] = []
   const engine = new ChangeEngine({
     db,
     client: () => client,
     limits: settings.limits,
     isProtected: (address) => settings.isProtected(address, client?.values),
+    isClipping(address) {
+      const head = address.match(/^\/headamp\/(\d{3})/)
+      const users = head
+        ? headampUsers(Object.fromEntries(client?.values ?? []), Number(head[1]))
+        : [Number(address.match(/^\/ch\/(\d\d)/)?.[1])]
+      return users.some((c) => analysis.clipping(`ch/${c}`))
+    },
     onLog: (entry) => broadcast({ t: 'log', entry }),
   })
 
@@ -108,6 +129,11 @@ export async function startServer({
       if (s.phase !== 'ready' || !first) return
       first = false
       engine.takeSnapshot('앱을 시작할 때', true)
+    })
+    analysis = new Analysis()
+    client.on('meters', (frame) => {
+      analysis.add(frame)
+      newMeters = true
     })
     client.on('change', (v) => Object.assign(newValues, v))
     db.setSetting('mixerIp', host)
@@ -184,6 +210,7 @@ export async function startServer({
     const who: Who = { name: '방송실 PC', role: 'admin' }
     send(ws, fullState())
     send(ws, { t: 'shared', shared: shared() })
+    send(ws, { t: 'alerts', alerts })
     ws.on('error', () => {})
     ws.on('message', async (raw) => {
       let msg: ClientMessage
@@ -213,6 +240,20 @@ export async function startServer({
     newStatus = undefined
     newValues = {}
   }, FLUSH_MS)
+  const meterTimer = setInterval(() => {
+    if (newMeters) broadcast({ t: 'meters', meters: rounded(analysis.latest()) })
+    newMeters = false
+  }, METER_MS)
+  const alertTimer = setInterval(() => {
+    const ids = settings
+      .strips()
+      .filter((s) => s.kind === '방송 송출')
+      .map((s) => s.id.replace('/0', '/'))
+    const next = client?.status.phase === 'offline' ? [] : analysis.alerts(ids)
+    if (JSON.stringify(next) === JSON.stringify(alerts)) return
+    alerts = next
+    broadcast({ t: 'alerts', alerts })
+  }, ALERT_MS)
   const watch = setInterval(() => {
     const lost = !client || client.status.phase === 'offline'
     if (lost && performance.now() - offlineSince >= REFIND_MS) void refind()
@@ -229,6 +270,8 @@ export async function startServer({
       closed = true
       clearInterval(flush)
       clearInterval(watch)
+      clearInterval(meterTimer)
+      clearInterval(alertTimer)
       client?.close()
       for (const ws of wss.clients) ws.terminate()
       wss.close()

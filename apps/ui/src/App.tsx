@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { version } from '../../../package.json'
-import { label } from '../../../packages/shared/labels.ts'
-import type { MixerInfo } from '../../../packages/shared/mixer.ts'
+import { label, stripName } from '../../../packages/shared/labels.ts'
+import { two, type MixerInfo } from '../../../packages/shared/mixer.ts'
 import { History } from './History.tsx'
 import { Mixer } from './Mixer.tsx'
 import { Settings, StripMap } from './Setup.tsx'
@@ -140,6 +140,22 @@ function Ask() {
   )
 }
 
+function Alerts() {
+  const alerts = useStore((s) => s.alerts)
+  const values = useStore((s) => s.values)
+  if (!alerts.length) return null
+  return (
+    <div className="alerts" role="alert">
+      {alerts.map((a, i) => (
+        <span key={i} className={a.kind}>
+          {a.ch && `${stripName(values, `ch/${two(a.ch)}`)}: `}
+          {a.text}
+        </span>
+      ))}
+    </div>
+  )
+}
+
 export function App() {
   const [tab, setTab] = useState<Tab>('믹서')
   const phase = useStore((s) => (s.online ? s.status?.phase : undefined))
@@ -147,6 +163,7 @@ export function App() {
   return (
     <>
       <StatusBar tab={tab} setTab={setTab} />
+      <Alerts />
       {/* 다 읽기 전에는 만질 수 없게 한다 */}
       <main inert={tab === '믹서' && phase === 'syncing'} className={phase}>
         {tab === '믹서' && (!phase || phase === 'offline' ? <Connect /> : <Mixer />)}

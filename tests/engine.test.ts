@@ -26,6 +26,7 @@ beforeEach(async () => {
     client: () => client,
     limits: () => DEFAULT_LIMITS,
     isProtected: (a) => a.startsWith('/ch/10/'),
+    isClipping: (a) => a === '/headamp/008/gain',
     onLog: (e) => logs.push(e),
   })
   await vi.waitFor(() => expect(client.status.phase).toBe('ready'), { timeout: 4000 })
@@ -120,6 +121,11 @@ test('쓰기가 한 번 빠지면 다시 보내고, 계속 빠지면 실패로 �
   sim.drop = (a, args) => a === '/ch/05/mix/fader' && args.length > 0
   expect(await put('/ch/05/mix/fader', 1)).toMatchObject({ ok: false })
   expect(engine.history()[0]).toMatchObject({ result: 'failed' })
+})
+
+test('찌그러지고 있는 입력은 게인을 올릴 수 없고 내릴 수는 있다', async () => {
+  expect(await put('/headamp/008/gain', 26)).toMatchObject({ ok: false, need: 'no' })
+  expect((await put('/headamp/008/gain', 22)).ok).toBe(true)
 })
 
 test('연결이 끊기면 바꾸지 않는다', async () => {

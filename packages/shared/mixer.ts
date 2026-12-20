@@ -71,6 +71,11 @@ export type StripInfo = {
   memo: string
 }
 
+/** 지금 레벨(dBFS) */
+export type MeterFrame = { ch: number[]; bus: number[]; mtx: number[]; main: number[] }
+export type MeterSummary = { peak: number; average: number; clips: number; noSignal: boolean }
+export type Alert = { kind: 'feedback' | 'clip' | 'broadcast'; ch?: number; text: string }
+
 /** 화면이 부르는 서버 기능 */
 export type Api = {
   connect: (host: string) => void
@@ -94,6 +99,8 @@ export type ServerMessage =
   | { t: 'state'; status: MixerStatus | null; values: Values }
   | { t: 'delta'; status?: MixerStatus; values?: Values }
   | { t: 'shared'; shared: Shared }
+  | { t: 'meters'; meters: MeterFrame }
+  | { t: 'alerts'; alerts: Alert[] }
   | { t: 'log'; entry: LogEntry }
   | { t: 'reply'; id: number; value?: unknown; error?: string }
 /** 화면 → 서버 */
@@ -118,6 +125,9 @@ export function headampOf(values: Values, ch: number): number | undefined {
   const user = values[`/config/userrout/in/${two(slot + 1)}`]
   return typeof user === 'number' && user >= 1 && user <= 128 ? user - 1 : undefined
 }
+/** 이 헤드앰프를 쓰는 채널 번호들 */
+export const headampUsers = (values: Values, n: number) =>
+  Array.from({ length: 32 }, (_, i) => i + 1).filter((c) => headampOf(values, c) === n)
 export const headamp = (n: number) => `/headamp/${String(n).padStart(3, '0')}`
 
 /** 채널이 소리 나지 않는 이유. 채널 자체 뮤트 말고도 DCA 와 뮤트 그룹이 끌 수 있다 */

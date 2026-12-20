@@ -40,6 +40,7 @@ type Deps = {
   client: () => X32Client | undefined
   limits: () => Limits
   isProtected: (address: string) => boolean
+  isClipping: (address: string) => boolean
   onLog: (e: LogEntry) => void
 }
 type Item = LogEntry['items'][number]
@@ -137,6 +138,7 @@ export class ChangeEngine {
       service: this.service,
       limits: this.#deps.limits(),
       isProtected: this.#deps.isProtected(address),
+      clipping: this.#deps.isClipping(address),
     })
   }
 

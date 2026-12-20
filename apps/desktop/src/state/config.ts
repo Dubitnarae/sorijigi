@@ -1,7 +1,8 @@
 // 사람이 정하는 설정: 채널 맵과 안전 한도. 밖에서 온 값은 여기서 검사한 뒤에만 저장한다.
 import {
   DEFAULT_LIMITS,
-  headampOf,
+  headampUsers,
+  two,
   type Limits,
   type StripInfo,
   type Value,
@@ -63,9 +64,8 @@ export function config({ sql, getSetting, setSetting }: Db) {
       if (!guarded.length) return false
       const head = address.match(/^\/headamp\/(\d{3})/)
       if (!head) return guarded.includes(address.split('/').slice(1, 3).join('/'))
-      const now = Object.fromEntries(values ?? [])
-      return guarded.some(
-        (id) => id.startsWith('ch/') && headampOf(now, Number(id.slice(3))) === Number(head[1]),
+      return headampUsers(Object.fromEntries(values ?? []), Number(head[1])).some((c) =>
+        guarded.includes(`ch/${two(c)}`),
       )
     },
     saveStrip(info: StripInfo) {

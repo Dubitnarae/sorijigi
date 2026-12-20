@@ -1,5 +1,5 @@
 // 주소와 값을 사람이 읽는 말로
-import { headampOf, OFF_DB, two, type Value, type Values } from './mixer.ts'
+import { headampUsers, OFF_DB, two, type Value, type Values } from './mixer.ts'
 
 export const dbText = (v: Value | undefined) =>
   typeof v !== 'number' ? '–' : v <= OFF_DB ? '-∞' : `${v > 0 ? '+' : ''}${+v.toFixed(1)}`
@@ -28,9 +28,7 @@ const FIXED: Record<string, string> = {
 export function label(values: Values, address: string): string {
   let m = address.match(/^\/headamp\/(\d{3})\/(gain|phantom)$/)
   if (m) {
-    const users = Array.from({ length: 32 }, (_, i) => i + 1)
-      .filter((c) => headampOf(values, c) === Number(m![1]))
-      .map((c) => stripName(values, `ch/${two(c)}`))
+    const users = headampUsers(values, Number(m[1])).map((c) => stripName(values, `ch/${two(c)}`))
     const what = m[2] === 'gain' ? '입력 게인' : '마이크 전원(팬텀 +48V)'
     return `${users.join('·') || `마이크 입력 ${Number(m[1]) + 1}`} ${what}`
   }

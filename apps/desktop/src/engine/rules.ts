@@ -49,6 +49,8 @@ export type Check = {
   limits: Limits
   /** 사람이 보호로 표시한 채널·버스 */
   isProtected: boolean
+  /** 이 입력이 지금 찌그러지고 있음 */
+  clipping?: boolean
 }
 /** no: 안 됨, confirm: 한 번 더 확인하면 됨 */
 export type Verdict = { need: 'no' | 'confirm'; text: string } | undefined
@@ -98,6 +100,10 @@ export function check(c: Check): Verdict {
       return confirm(
         c.to ? '메인 소리를 켭니다.' : '메인 소리를 끕니다. 예배당 전체가 조용해집니다.',
       )
+    case 'gain':
+      if (c.clipping && (c.to as number) > (c.now as number))
+        return no('지금 소리가 찌그러지고 있어 더 올릴 수 없습니다.')
+      return limit(c, 'gain')
     default:
       return limit(c, kind as keyof Limits)
   }

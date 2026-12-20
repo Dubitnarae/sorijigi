@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import * as x from '../../desktop/src/mixer/xconv.ts'
 import { label, valueText } from '../../../packages/shared/labels.ts'
-import { OFF_DB } from '../../../packages/shared/mixer.ts'
-import { change, useStore, useValue } from './store.ts'
+import { OFF_DB, type MeterFrame } from '../../../packages/shared/mixer.ts'
+import { change, onMeters, useStore, useValue } from './store.ts'
 
 /** 믹서 눈금(0–1)과 실제 단위 사이 변환과 눈금 수 */
 type Scale = { fromOsc: (f: number) => number; toOsc: (v: number) => number; steps: number }
@@ -73,6 +73,29 @@ export function Slider(p: {
       aria-valuetext={shown === undefined ? '' : valueText(address, shown)}
       onChange={(e) => push(scale.fromOsc(Number(e.target.value) / last))}
     />
+  )
+}
+
+const CLIP_SHOW_MS = 2000
+
+/** 레벨 막대. -60–0 dB, 찌그러지면 잠시 빨간색 */
+export function Meter({ group, index }: { group: keyof MeterFrame; index: number }) {
+  const bar = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    let clipAt = -Infinity
+    return onMeters((m) => {
+      const db = m[group][index]
+      if (!bar.current || db === undefined) return
+      const now = performance.now()
+      if (db >= 0) clipAt = now
+      bar.current.style.transform = `scaleY(${Math.max(0, Math.min(1, (db + 60) / 60))})`
+      bar.current.classList.toggle('clip', now - clipAt < CLIP_SHOW_MS)
+    })
+  }, [group, index])
+  return (
+    <div className="meter" aria-hidden>
+      <div ref={bar} />
+    </div>
   )
 }
 

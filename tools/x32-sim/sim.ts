@@ -8,9 +8,14 @@ import { formatNode, LEAVES, writeLeaf } from '../../apps/desktop/src/mixer/para
 /** 실물과 같은 값: 구독은 10초 뒤 끊기고, 동시에 4대까지 */
 const REMOTE_MS = 10_000
 const REMOTE_MAX = 4
+const METER_MS = 50
+
+/** normal 평소, clip 킥 찌그러짐, feedback 2.5 kHz 하울링, buried 보컬 묻힘, dead 설교 마이크 무신호, nocast 방송 무음 */
+export type Scene = 'normal' | 'clip' | 'feedback' | 'buried' | 'dead' | 'nocast'
 
 export type Sim = {
   port: number
+  scene: Scene
   /** 받은 쓰기 명령(테스트 확인용) */
   writes: string[]
   /** true 를 돌려주면 그 메시지를 못 받은 것으로 친다(유실 흉내) */
@@ -57,11 +62,45 @@ function initialValues() {
   return values
 }
 
+/** 시나리오에 맞는 미터 한 장. 실물과 같은 리틀 엔디언 */
+function meterBlob(n: number, scene: Scene): Buffer {
+  const jitter = (db: number, by = 3) => db + (Math.random() - 0.5) * 2 * by
+  if (n === 15) {
+    const b = Buffer.alloc(4 + 200)
+    b.writeInt32LE(50)
+    const beat = Math.floor(Date.now() / 400) % 5 // 음이 계속 바뀌는 음악
+    for (let i = 0; i < 100; i++) {
+      let db = jitter(-35 - i * 0.2)
+      if ([20 + beat * 4, 32 + beat * 4, 44 + beat * 4].includes(i)) db += 18
+      if (scene === 'feedback' && Math.abs(i - 69) <= 1) db = i === 69 ? -12 : -25
+      b.writeInt16LE(Math.round(db * 256), 4 + i * 2)
+    }
+    return b
+  }
+  const levels = n === 1 ? Array(96).fill(-128) : Array(49).fill(-128)
+  if (n === 1) {
+    for (let c = 1; c <= 16; c++) levels[c - 1] = jitter(-20)
+    if (scene === 'clip') levels[6] = jitter(0, 1)
+    if (scene === 'buried') for (const c of [3, 4, 5, 6]) levels[c - 1] = jitter(-38)
+    if (scene === 'dead') levels[0] = -128
+  } else if (n === 2) {
+    for (let b = 1; b <= 16; b++) levels[b - 1] = jitter(-24)
+    if (scene === 'nocast') levels[15] = -128
+    levels[22] = jitter(-14)
+    levels[23] = jitter(-14)
+  }
+  const b = Buffer.alloc(4 + levels.length * 4)
+  b.writeInt32LE(levels.length)
+  levels.forEach((db, i) => b.writeFloatLE(db <= -128 ? 0 : 10 ** (db / 20), 4 + i * 4))
+  return b
+}
+
 /** port 0 이면 빈 포트를 쓴다(테스트용). 이 컴퓨터 안에서만 접속된다. */
 export async function startSim(port = 10023): Promise<Sim> {
   const values = initialValues()
   const remotes = new Map<string, { port: number; address: string; until: number }>()
   const sock = dgram.createSocket('udp4')
+  const meters = new Map<string, { port: number; address: string; n: number; until: number }>()
   const key = (r: { port: number; address: string }) => `${r.address}:${r.port}`
 
   const notify = (address: string, except?: string) => {
@@ -73,6 +112,7 @@ export async function startSim(port = 10023): Promise<Sim> {
 
   const sim: Sim = {
     port: 0,
+    scene: 'normal',
     writes: [],
     drop: () => false,
     get: (address) => LEAVES.get(address)!.fromOsc(values.get(address)!.v as string | number),
@@ -80,8 +120,23 @@ export async function startSim(port = 10023): Promise<Sim> {
       values.set(address, writeLeaf(address, value))
       notify(address)
     },
-    close: () => sock.close(),
+    close() {
+      clearInterval(timer)
+      sock.close()
+    },
   }
+
+  const timer = setInterval(() => {
+    for (const [k, m] of meters) {
+      if (m.until < Date.now()) meters.delete(k)
+      else
+        sock.send(
+          encode(`meters/${m.n}`, [{ t: 'b', v: meterBlob(m.n, sim.scene) }]),
+          m.port,
+          m.address,
+        )
+    }
+  }, METER_MS)
 
   sock.on('message', (buf, from) => {
     let msg
@@ -100,6 +155,17 @@ export async function startSim(port = 10023): Promise<Sim> {
     if (address === '/xremote') {
       if (remotes.has(key(from)) || remotes.size < REMOTE_MAX)
         remotes.set(key(from), { ...from, until: Date.now() + REMOTE_MS })
+      return
+    }
+    if (address === '/batchsubscribe') {
+      const n = Number(String(args[1]).match(/^\/meters\/(\d+)$/)?.[1])
+      if (args[0] === `meters/${n}`)
+        meters.set(`${key(from)} ${args[0]}`, { ...from, n, until: Date.now() + REMOTE_MS })
+      return
+    }
+    if (address === '/renew') {
+      const m = meters.get(`${key(from)} ${args[0]}`)
+      if (m) m.until = Date.now() + REMOTE_MS
       return
     }
     if (address === '/node') {

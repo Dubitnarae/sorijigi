@@ -3,10 +3,13 @@
 import dgram from 'node:dgram'
 import { EventEmitter } from 'node:events'
 import type { MixerStatus, Value, Values } from '../../../../packages/shared/mixer.ts'
+import { METERS, readMeters, type Frame } from './meters.ts'
 import { decode, encode, type OscArg, type OscMessage } from './osc.ts'
 import { LEAVES, NODES, parseNode, readLeaf, writeLeaf } from './params.ts'
 
-const READS = ['/info', '/node', '/xremote']
+const READS = ['/info', '/node', '/xremote', '/batchsubscribe', '/renew']
+const RENEW_MS = 4000 // 미터 구독도 10초면 끊긴다
+const METER_LOST_MS = 2000
 const READ_WAIT_MS = 200
 const READ_TRIES = 4
 const TICK_MS = 50
@@ -20,13 +23,19 @@ const WINDOW = 8
 // 이만큼 답이 없으면 빠진 것으로 보고 자리를 비운다(다시 묻는 것은 RETRY_MS 뒤)
 const SLOT_MS = 100
 
-export class X32Client extends EventEmitter<{ status: [MixerStatus]; change: [Values] }> {
+export class X32Client extends EventEmitter<{
+  status: [MixerStatus]
+  change: [Values]
+  meters: [Frame]
+}> {
   readonly values = new Map<string, Value>()
   status: MixerStatus
   readonly port: number
   #sock = dgram.createSocket('udp4')
   #timer: NodeJS.Timeout
   #closed = false
+  #meterAt = new Map<number, number>()
+  #renewAt = -Infinity
   #queue: string[] = []
   #waiters = new Map<string, ((v: Value) => void)[]>()
   #asked = new Map<string, { tries: number; at: number }>()
@@ -117,6 +126,7 @@ export class X32Client extends EventEmitter<{ status: [MixerStatus]; change: [Va
       this.#remoteAt = now
       this.#send('/xremote')
     }
+    if (this.status.phase !== 'offline') this.#keepMeters(now)
     for (const [node, q] of this.#asked) {
       if (now - q.at < RETRY_MS) continue
       if (q.tries >= MAX_TRIES) {
@@ -129,6 +139,20 @@ export class X32Client extends EventEmitter<{ status: [MixerStatus]; change: [Va
       }
     }
     this.#pump()
+  }
+
+  /** 미터 구독을 이어 간다. 한동안 안 오면 새로 구독한다 */
+  #keepMeters(now: number) {
+    const renew = now - this.#renewAt >= RENEW_MS
+    if (renew) this.#renewAt = now
+    for (const n of METERS) {
+      const alias: OscArg = { t: 's', v: `meters/${n}` }
+      if (now - (this.#meterAt.get(n) ?? -Infinity) > METER_LOST_MS) {
+        this.#meterAt.set(n, now) // 답을 METER_LOST_MS 만큼 기다린다
+        const all: OscArg[] = [0, 0, 1].map((v) => ({ t: 'i', v })) // 끝 1 = 가장 촘촘하게(약 50ms)
+        this.#send('/batchsubscribe', [alias, { t: 's', v: `/meters/${n}` }, ...all])
+      } else if (renew) this.#send('/renew', [alias])
+    }
   }
 
   /** 전체 읽기를 처음부터 시작한다 */
@@ -168,7 +192,13 @@ export class X32Client extends EventEmitter<{ status: [MixerStatus]; change: [Va
     }
     // 끊긴 동안 늦게 온 값은 쓰지 않는다. 다시 연결되면 전부 새로 읽는다
     if (this.status.phase === 'offline') return
-    if (address === 'node' || address === '/node') {
+    const meter = address.match(/^\/?meters\/(\d+)$/)
+    if (meter && Buffer.isBuffer(args[0])) {
+      const frame = readMeters(Number(meter[1]), args[0])
+      if (!frame) return
+      this.#meterAt.set(Number(meter[1]), this.#heard)
+      this.emit('meters', frame)
+    } else if (address === 'node' || address === '/node') {
       const r = parseNode(String(args[0]))
       if (!r) return
       this.#apply(r.values)

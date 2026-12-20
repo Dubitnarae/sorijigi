@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { hzText } from '../../../packages/shared/labels.ts'
 import { headamp, headampOf, mutedBy, two } from '../../../packages/shared/mixer.ts'
-import { Slider, Toggle, ValueText } from './controls.tsx'
+import { Meter, Slider, Toggle, ValueText } from './controls.tsx'
 import { responseDb, type Band } from './eq.ts'
 import { change, useStore, useValue } from './store.ts'
 
@@ -34,7 +34,8 @@ function Strip({ id, picked, onPick }: { id: string; picked: boolean; onPick: ()
     id.startsWith('ch') ? mutedBy(s.values, Number(id.slice(3))).join(', ') : '',
   )
   const mix = id.startsWith('dca') ? `/${id}` : `/${id}/mix`
-  const isMain = id === 'main/st'
+  const kind = id.split('/')[0]
+  const isMain = kind === 'main'
   return (
     <section className={`strip ${picked ? 'picked' : ''}`}>
       <button className={`scribble c-${color}`} onClick={onPick} aria-pressed={picked} title={name}>
@@ -44,6 +45,16 @@ function Strip({ id, picked, onPick }: { id: string; picked: boolean; onPick: ()
       <Toggle address={`${mix}/on`} on="소리 남" off="뮤트" bad={false} />
       <div className="fader">
         <Slider address={`${mix}/fader`} scale="fader" vertical />
+        {isMain ? (
+          <>
+            <Meter group="main" index={0} />
+            <Meter group="main" index={1} />
+          </>
+        ) : (
+          kind !== 'dca' && (
+            <Meter group={kind as 'ch' | 'bus' | 'mtx'} index={Number(id.split('/')[1]) - 1} />
+          )
+        )}
       </div>
       <ValueText address={`${mix}/fader`} />
       <small className="note" title={why}>
