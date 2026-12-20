@@ -12,7 +12,7 @@ import {
   type Symptom,
   type Value,
 } from '../../../../packages/shared/mixer.ts'
-import { kindOf } from '../engine/rules.ts'
+import { kindOf, QUIET_DB } from '../engine/rules.ts'
 import symptoms from './symptoms.json' with { type: 'json' }
 import { dcasOf, makeOption, naming, usedStrips, type Context, type Draft } from './tools.ts'
 
@@ -23,7 +23,6 @@ const SINGERS = ['보컬', '코러스']
 const MICS = ['설교', '사회', ...SINGERS]
 const BAND = '킥,스네어,탐,심벌,베이스,일렉 기타,어쿠스틱 기타,건반,악기,재생 음원'.split(',')
 const DRUMS = ['킥', '스네어', '탐', '심벌']
-const QUIET_DB = -30 // 변경 엔진과 같은 기준: 이 아래는 거의 들리지 않는다
 const LOW_DB = -10
 const TOP_DB = 10
 const OPTIONS = 3

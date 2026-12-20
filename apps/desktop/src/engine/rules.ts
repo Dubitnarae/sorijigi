@@ -36,7 +36,7 @@ export const kindOf = (address: string) => PATTERNS.find(([re]) => re.test(addre
 
 const HPF_MAX = 150
 /** 이보다 작은 소리는 거의 들리지 않으므로, 페이더를 맨 아래에서 여기까지 올리는 것은 한도로 세지 않는다 */
-const QUIET_DB = -30
+export const QUIET_DB = -30
 
 export type Check = {
   address: string

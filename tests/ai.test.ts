@@ -224,6 +224,21 @@ test('안전 규칙에 걸리면 이유를 AI에게 돌려주고, 고친 카드�
   expect(sim.writes).toEqual([])
 })
 
+test('올려도 들리지 않는 제안은 돌려보내고, 들릴 만큼 올리거나 내리는 것은 된다', async () => {
+  const send = '/ch/04/mix/16/level'
+  brain = (turn) => card([{ address: send, value: turn === 1 ? '-87' : '-27' }])
+  await use()
+  expect((await ask()).proposal!.options[0].items[0]).toMatchObject({
+    address: send,
+    to: expect.closeTo(-27, 0),
+  })
+  expect(JSON.stringify(ai.requests.flatMap((r) => r.results))).toContain('거의 들리지 않습니다')
+  sim.set(VOCAL, -28)
+  await new Promise((r) => setTimeout(r, 100))
+  brain = () => card([{ address: VOCAL, value: '-32' }])
+  expect((await ask()).proposal!.options[0].items[0].to).toBeCloseTo(-32, 0)
+})
+
 test('카드가 뜬 뒤 같은 값이 바뀌면 만료되고, 다른 값이 바뀌면 그대로다', async () => {
   await use()
   const { id } = await ask()
@@ -237,8 +252,8 @@ test('카드가 뜬 뒤 같은 값이 바뀌면 만료되고, 다른 값이 바�
 })
 
 test('주의 제안은 한 번 더 묻고, 거절하면 적용할 수 없다', async () => {
-  brain = () => card([{ address: '/ch/04/mix/03/level', value: '-88' }])
-  sim.set('/ch/04/mix/03/level', -90)
+  brain = () => card([{ address: '/ch/04/mix/03/level', value: '-18' }])
+  sim.set('/ch/04/mix/03/level', -20)
   await use()
   const { id, proposal } = await ask()
   expect(proposal!.options[0].caution).toBe(true)

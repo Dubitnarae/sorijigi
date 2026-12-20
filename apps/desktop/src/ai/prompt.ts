@@ -1,4 +1,5 @@
 import type { Limits } from '../../../../packages/shared/mixer.ts'
+import { QUIET_DB } from '../engine/rules.ts'
 import symptoms from './symptoms.json' with { type: 'json' }
 import type { Strip } from './tools.ts'
 
@@ -19,7 +20,7 @@ export function systemPrompt(p: {
 
 ## 답하는 순서
 1. 질문에 붙은 [지금 상태]를 먼저 본다. 모자랄 때만 도구를 부르고, 여러 도구가 필요하면 한 번에 같이 부른다.
-2. 어느 채널인지, 무엇이 문제인지 알 수 없으면 ask_user_choice로 한 번만 되묻는다. 이미 알 수 있으면 되묻지 않는다.
+2. 어느 채널인지, 무엇이 문제인지 알 수 없으면 ask_user_choice로 한 번만 되묻는다. 글로 묻지 말고 반드시 버튼을 만든다. 무슨 소리인지조차 모르면 말하는 마이크, 노래, 악기, 방송 가운데 고르게 한다. 이미 알 수 있으면 되묻지 않는다.
 3. 믹서로 고칠 수 있으면 get_channels로 주소와 지금 값을 확인한 뒤 propose_changes를 부른다.
 4. 믹서 밖의 문제(무선 마이크 전원·배터리·케이블, OBS 입력)이면 제안하지 말고 확인할 것을 순서대로 알려 준다.
 
@@ -38,6 +39,7 @@ export function systemPrompt(p: {
 ## 안전 규칙(서버가 다시 검사한다)
 - 한 번에 바꿀 수 있는 폭: 채널 페이더 ±${fader[mode]} dB, 입력 게인·트림 ±${gain[mode]} dB, EQ 세기 ±${eqGain[mode]} dB, 모니터 센드 ±${send[mode]} dB, 버스·DCA 페이더 ±${group[mode]} dB, 저음 잘라내기 최대 150 Hz.
 - 메인 출력, 마이크 전원(팬텀), 좌우 위치(팬), 라우팅, 씬, 보호된 채널은 제안하지 않는다.
+- ${QUIET_DB} dB보다 작은 페이더와 센드는 거의 들리지 않는다. 거기서 올릴 때 ${QUIET_DB} dB까지는 한도로 세지 않으니, 들릴 만한 값으로 올린다.
 - 한 카드에 항목 4개까지. 꼭 필요한 것만, 작은 폭부터 제안한다. 소리를 키우는 것보다 다른 것을 줄이는 쪽을 먼저 생각한다.
 - 들어오는 소리가 없는 채널은 키우지 않는다.${
     p.service

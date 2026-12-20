@@ -16,7 +16,7 @@ import {
   type Who,
 } from '../../../../packages/shared/mixer.ts'
 import type { ChangeEngine } from '../engine/engine.ts'
-import { canHalve, kindOf } from '../engine/rules.ts'
+import { canHalve, kindOf, QUIET_DB } from '../engine/rules.ts'
 import type { Analysis } from '../state/analysis.ts'
 import type { Call, ToolSpec } from './providers.ts'
 
@@ -191,6 +191,15 @@ export async function makeOption(
   const r = await c.engine.review({ who: c.who, source: 'proposal', items })
   if (!r.ok) return { refused: r.text, rule: r.rule }
   if (!r.items.length) return { refused: '이미 그 값이라 바뀌는 것이 없습니다.' }
+  // 한도는 지켰지만 올려도 들리지 않는 제안은 사람을 헷갈리게 할 뿐이다
+  const faint = r.items.find(
+    ({ address, before, after }) =>
+      ['fader', 'group', 'send'].includes(kindOf(address)!) && after > before && +after <= QUIET_DB,
+  )
+  if (faint) {
+    const why = `${round(faint.after)} dB로 올려도 거의 들리지 않습니다. ${QUIET_DB} dB까지 올리는 것은 한도로 세지 않으니 ${QUIET_DB} dB보다 크게 정하세요.`
+    return { refused: why, rule: `${faint.address}: ${why}` }
+  }
   return {
     title,
     reason,
