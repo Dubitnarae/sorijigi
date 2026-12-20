@@ -8,6 +8,7 @@ import {
 } from '../../../packages/shared/mixer.ts'
 import { Change } from './History.tsx'
 import { Quick } from './Report.tsx'
+import { SupportSay } from './Support.tsx'
 import { api, applyProposal, tryCall, undo, useStore } from './store.ts'
 
 const STATUS = {
@@ -70,6 +71,7 @@ type OptionProps = {
 function Option({ id, n, o, proposal, learn }: OptionProps) {
   const [busy, setBusy] = useState(false)
   const ready = useStore((s) => s.online && s.status?.phase === 'ready')
+  const support = useStore((s) => s.me?.support)
   const open = proposal.status === 'open'
   const apply = async (half: boolean) => {
     setBusy(true)
@@ -90,7 +92,7 @@ function Option({ id, n, o, proposal, learn }: OptionProps) {
       <p className="dim">적용하면: {o.effect}</p>
       <p className={o.caution ? 'warn' : 'dim'}>위험도: {o.caution ? '주의' : '낮음'}</p>
       {learn && <Lessons o={o} />}
-      {open && (
+      {open && !support && (
         <div className="banks">
           <button className="primary" disabled={busy || !ready} onClick={() => apply(false)}>
             {busy ? '적용하는 중…' : '적용'}
@@ -109,6 +111,7 @@ function Option({ id, n, o, proposal, learn }: OptionProps) {
 type ItemProps = { i: ChatItem; last: boolean; precise: boolean; ai: boolean; learn: boolean }
 function Item({ i, last, precise, ai, learn }: ItemProps) {
   const p = i.proposal
+  const support = useStore((s) => s.me?.support)
   const { rule } = i
   return (
     <li className={`say ${i.role}`}>
@@ -129,7 +132,7 @@ function Item({ i, last, precise, ai, learn }: ItemProps) {
           ))}
         </div>
       )}
-      {i.choices && (
+      {i.choices && !support && (
         <div className="banks">
           {i.choices.map((c) => (
             <button key={c} disabled={!last} onClick={() => tryCall(api.ask(c, precise))}>
@@ -138,7 +141,7 @@ function Item({ i, last, precise, ai, learn }: ItemProps) {
           ))}
         </div>
       )}
-      {i.retry && last && (
+      {i.retry && last && !support && (
         <button onClick={() => tryCall(api.ask(i.retry!.text, i.retry!.precise))}>
           {i.retry.precise ? '꼼꼼한' : '빠른'} 모델로 다시 물어보기
         </button>
@@ -151,14 +154,18 @@ function Item({ i, last, precise, ai, learn }: ItemProps) {
             ))}
           </div>
           {p.status === 'open' ? (
-            <button onClick={() => tryCall(api.rejectProposal(i.id))}>거절</button>
+            support ? (
+              <p className="dim">교회에서 적용을 누르기를 기다리는 중입니다.</p>
+            ) : (
+              <button onClick={() => tryCall(api.rejectProposal(i.id))}>거절</button>
+            )
           ) : (
             <p className={p.status === 'expired' ? 'warn' : 'dim'}>
               {STATUS[p.status]}
               {p.by && ` · ${p.by}`}
             </p>
           )}
-          {(p.status === 'applied' || p.status === 'half') && (
+          {(p.status === 'applied' || p.status === 'half') && !support && (
             <Result id={i.id} p={p} precise={precise} askAi={ai && !rule} />
           )}
         </>
@@ -199,6 +206,7 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
   const slot = precise ? ai.precise : ai.fast
   const ready = !!(ai.fast || ai.precise)
   const admin = useStore((s) => s.me?.role === 'admin')
+  const support = useStore((s) => s.me?.support)
   return (
     <aside className="chat" aria-label="도우미">
       <header>
@@ -214,9 +222,11 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
         >
           배우기
         </button>
-        <button disabled={busy || !items.length} onClick={() => tryCall(api.newChat())}>
-          새 대화
-        </button>
+        {!support && (
+          <button disabled={busy || !items.length} onClick={() => tryCall(api.newChat())}>
+            새 대화
+          </button>
+        )}
       </header>
       <ul role="log" aria-live="polite">
         {!items.length && (
@@ -233,14 +243,14 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
             i={i}
             last={n === items.length - 1 && !busy}
             precise={precise}
-            ai={ready}
+            ai={ready && !support}
             learn={learn}
           />
         ))}
         {busy && (
           <li className="say ai">
             <p>살펴보는 중…</p>
-            <button onClick={() => tryCall(api.stopAi())}>멈추기</button>
+            {!support && <button onClick={() => tryCall(api.stopAi())}>멈추기</button>}
           </li>
         )}
         <li ref={end} />
@@ -253,7 +263,9 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
           무선마이크가 끊기거나 지직거려요(소리길)
         </a>
       </details>
-      {ready ? (
+      {support ? (
+        <SupportSay />
+      ) : ready ? (
         <form
           onSubmit={(e) => {
             e.preventDefault()

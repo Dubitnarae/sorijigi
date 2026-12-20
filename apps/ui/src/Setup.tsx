@@ -11,6 +11,7 @@ import { About } from './About.tsx'
 import { AiSetup } from './AiSetup.tsx'
 import { Remote } from './Remote.tsx'
 import { Schedule } from './Service.tsx'
+import { Support } from './Support.tsx'
 import { api, ask, download, toast, tryCall, useStore } from './store.ts'
 
 function StripRow({ id }: { id: string }) {
@@ -230,7 +231,8 @@ function LogExport() {
       <p className="dim">
         오류, 믹서 끊김, AI 질문과 답, 바꾼 내용을 이 컴퓨터에 90일 동안 적어 둡니다. 저절로 밖으로
         보내지는 않습니다. 고칠 것이 있으면 파일로 저장해 개발자에게 주세요. 채널 이름과 대화가 들어
-        있으니 공개된 곳에는 올리지 마세요. API 키와 PIN은 들어가지 않습니다.
+        있으니 공개된 곳에는 올리지 마세요. API 키와 PIN은 들어가지 않습니다. 지금 믹서 값과 레벨도
+        담기니, 원격 지원이 안 열리면 문제가 있는 동안 저장해 주세요.
       </p>
       <button
         onClick={async () => {
@@ -269,6 +271,7 @@ export function Settings({ connect }: { connect: React.ReactNode }) {
         <LimitsForm />
       </div>
       <div>
+        <Support />
         <About />
         <ViewOnly />
         <Schedule />

@@ -29,6 +29,7 @@ function Line({ ch, peak }: { ch: number; peak: number }) {
   const kind = useStore((s) => s.shared.strips.find((x) => x.id === id)?.kind) || guessKind(name)
   const max = useStore((s) => s.shared.limits.gain[s.shared.service ? 1 : 0])
   const values = useStore((s) => s.values)
+  const canChange = useStore((s) => s.me?.role !== 'reporter')
   const step = gainStep(values, ch, peak, max)
   const result = judge(peak)
   // 쓰지 않는 채널은 소리가 들어올 때만 보인다
@@ -43,7 +44,7 @@ function Line({ ch, peak }: { ch: number; peak: number }) {
       <td>{result === 'none' ? '–' : `${peak} dB`}</td>
       <td className={`check ${result}`}>{CHECKS[result]}</td>
       <td className="banks">
-        {step && (
+        {step && canChange && (
           <button className="primary" onClick={async () => (await change([step])) && again()}>
             게인 {step.by > 0 ? '+' : ''}
             {step.by.toFixed(1)} dB

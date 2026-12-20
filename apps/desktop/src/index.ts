@@ -5,6 +5,7 @@ import electronUpdater from 'electron-updater'
 import { openDb } from './db/db.ts'
 import { startApp } from './app.ts'
 import { openLog, scrub } from './log.ts'
+import { tunnelWith } from './server/support.ts'
 import { createUpdater } from './updater.ts'
 
 const PORT = 8932
@@ -40,6 +41,10 @@ else {
         port: PORT,
         devOrigin: dev && new URL(dev).origin,
         updater,
+        version: app.getVersion(),
+        openTunnel: tunnelWith(
+          join(app.isPackaged ? process.resourcesPath : 'vendor', 'cloudflared.exe'),
+        ),
         // Windows 로그인 계정으로 잠그므로 DB 파일만 가져가서는 키를 읽을 수 없다
         secret: {
           seal: (text: string) => safeStorage.encryptString(text).toString('base64'),

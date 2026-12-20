@@ -211,6 +211,7 @@ function Snapshots() {
 
 export function History() {
   const log = useStore((s) => s.log)
+  const support = useStore((s) => s.me?.support)
   return (
     <div className="page two">
       <section className="card">
@@ -232,17 +233,19 @@ export function History() {
               {e.undone ? (
                 <small>되돌림</small>
               ) : (
-                <button onClick={() => undo(e.id)}>되돌리기</button>
+                !support && <button onClick={() => undo(e.id)}>되돌리기</button>
               )}
             </li>
           ))}
         </ul>
       </section>
-      <div>
-        <HandoverCard />
-        <Presets />
-        <Snapshots />
-      </div>
+      {!support && (
+        <div>
+          <HandoverCard />
+          <Presets />
+          <Snapshots />
+        </div>
+      )}
     </div>
   )
 }

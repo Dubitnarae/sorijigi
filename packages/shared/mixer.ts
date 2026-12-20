@@ -27,7 +27,17 @@ export const ROLES: Record<Role, string> = {
 }
 export const PC_NAME = '방송실 PC'
 /** local: 방송실 PC 의 창인지(원격 기기가 아닌지) */
-export type Me = Who & { local: boolean }
+/** support: 원격 지원 링크로 들어온 개발자. 보기와 제안만 한다 */
+export type Me = Who & { local: boolean; support?: boolean }
+export const SUPPORT_NAME = '원격 지원'
+export type SupportState = {
+  stage: 'starting' | 'on'
+  /** 열쇠가 든 주소. 이것만 있으면 들어올 수 있다 */
+  url: string
+  until: number
+  /** 지금 보고 있는 화면 수 */
+  watching: number
+}
 
 /** 빠른 버튼. AI 없이 진단할 수 있는 증상 */
 export const SYMPTOMS = {
@@ -236,6 +246,11 @@ export type Api = {
   /** 빈 글이면 그 역할의 접속을 막는다 */
   savePin: (role: Role, pin: string) => void
   kick: (deviceId: number) => void
+  /** 인터넷으로 개발자에게 화면을 보여 준다. 링크는 support 메시지로 온다 */
+  startSupport: (problem: string, names: boolean) => void
+  stopSupport: () => void
+  /** 원격 지원이 대화에 글을 남긴다 */
+  say: (text: string) => void
   /** 새 버전이 있으면 true */
   checkUpdate: () => boolean
   downloadUpdate: () => void
@@ -307,6 +322,8 @@ export type Shared = {
   service: boolean
   /** 보기만: 누구도 이 프로그램으로 믹서를 바꿀 수 없다 */
   viewOnly: boolean
+  /** 원격 지원 중: 개발자가 인터넷으로 볼 수 있다 */
+  support: boolean
   /** 데모 모드면 흉내 내는 상황, 아니면 null */
   demo: Scene | null
   slots: Slot[]
@@ -334,6 +351,8 @@ export type ServerMessage =
   | { t: 'reports'; reports: Report[] }
   | { t: 'remote'; remote: RemoteState }
   | { t: 'update'; update: UpdateState | null }
+  /** 방송실 PC 에만 보낸다 */
+  | { t: 'support'; support: SupportState | null }
   | { t: 'reply'; id: number; value?: unknown; error?: string }
 /** 화면 → 서버 */
 export type ClientMessage = { id: number; name: keyof Api; args: unknown[] }

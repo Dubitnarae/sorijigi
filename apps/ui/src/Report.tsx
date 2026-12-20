@@ -78,6 +78,7 @@ export function Reports({ onAsk }: { onAsk: () => void }) {
   const reports = useStore((s) => s.reports)
   const ai = useStore((s) => !!(s.shared.ai.fast || s.shared.ai.precise))
   const busy = useStore((s) => s.chat.busy)
+  const support = useStore((s) => s.me?.support)
   if (!reports.length) return null
   return (
     <ul className="reports" role="alert">
@@ -89,7 +90,7 @@ export function Reports({ onAsk }: { onAsk: () => void }) {
               {new Date(r.at).toLocaleTimeString('ko', { hour: '2-digit', minute: '2-digit' })}
             </small>
           </span>
-          {r.quick && (
+          {r.quick && !support && (
             <button
               onClick={async () => {
                 const done = await tryCall(api.diagnose(r.quick!).then(() => true))
@@ -101,7 +102,7 @@ export function Reports({ onAsk }: { onAsk: () => void }) {
               바로 진단
             </button>
           )}
-          {ai && (
+          {ai && !support && (
             <button
               disabled={busy}
               onClick={async () => {
@@ -114,7 +115,7 @@ export function Reports({ onAsk }: { onAsk: () => void }) {
               AI에게 묻기
             </button>
           )}
-          <button onClick={() => tryCall(api.closeReport(r.id))}>확인</button>
+          {!support && <button onClick={() => tryCall(api.closeReport(r.id))}>확인</button>}
         </li>
       ))}
     </ul>

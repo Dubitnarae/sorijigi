@@ -15,6 +15,7 @@ import {
   type Report,
   type ServerMessage,
   type Shared,
+  type SupportState,
   type UpdateState,
   type Value,
   type Values,
@@ -30,6 +31,7 @@ type Store = {
   reports: Report[]
   remote: RemoteState | null
   update: UpdateState | null
+  support: SupportState | null
   status: MixerStatus | null
   values: Values
   shared: Shared
@@ -48,10 +50,12 @@ let store: Store = {
   reports: [],
   remote: null,
   update: null,
+  support: null,
   status: null,
   values: {},
   shared: {
     service: false,
+    support: false,
     viewOnly: false,
     demo: null,
     slots: [],
@@ -109,9 +113,12 @@ export const api = new Proxy(
 
 const ENDED = 4001 // 서버가 세션을 끝냄(강제 끊기, 시간 지남, PIN 바뀜)
 
+/** 원격 지원 링크의 열쇠. # 뒤의 글은 브라우저가 주소에 실어 보내지 않아 중간 기록에 남지 않는다 */
+export const supportKey = location.hash.slice(1)
+
 /** 지난번에 받은 열쇠가 있으면 PIN 없이 들어간다 */
 async function enter() {
-  const token = localStorage.getItem('token')
+  const token = supportKey || localStorage.getItem('token')
   const ok = token && (await api.resume(token).catch(() => false))
   if (!ok) set({ online: true, needPin: true })
 }
@@ -138,7 +145,8 @@ function hold(address: string, name: string) {
 }
 
 function open() {
-  ws = new WebSocket(`ws://${import.meta.env.DEV ? '127.0.0.1:8932' : location.host}`)
+  const page = import.meta.env.DEV ? 'http://127.0.0.1:8932' : location.origin
+  ws = new WebSocket(page.replace('http', 'ws'))
   ws.onclose = (e) => {
     if (e.code === ENDED) localStorage.removeItem('token')
     set({ online: false, me: null, held: {} })
@@ -160,7 +168,7 @@ function open() {
     else if (m.t === 'shared') set({ shared: m.shared })
     else if (m.t === 'me') {
       set({ online: true, needPin: false, me: m.me })
-      if (m.me.role !== 'reporter')
+      if (m.me.role !== 'reporter' || m.me.support)
         void api.history().then(
           (log) => set({ log }),
           () => {},
@@ -170,6 +178,7 @@ function open() {
     else if (m.t === 'reports') set({ reports: m.reports })
     else if (m.t === 'remote') set({ remote: m.remote })
     else if (m.t === 'update') set({ update: m.update })
+    else if (m.t === 'support') set({ support: m.support })
     else if (m.t === 'log')
       set({
         log: [m.entry, ...store.log.filter((l) => l.id !== m.entry.id)].toSorted(

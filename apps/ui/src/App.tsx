@@ -5,6 +5,7 @@ import {
   ROLES,
   SCENES,
   two,
+  type Me,
   type MixerInfo,
   type Role,
   type Scene,
@@ -17,6 +18,7 @@ import { DetailPage, Mixer, MuteGroups, type View } from './Mixer.tsx'
 import { ServiceButton } from './Service.tsx'
 import { ReportForm, Reports } from './Report.tsx'
 import { Settings, StripMap } from './Setup.tsx'
+import { SupportBar } from './Support.tsx'
 import { api, ask, toast as tell, tryCall, undo, useStore } from './store.ts'
 
 type Tab = '믹서' | '상세' | '점검' | '대화' | '기록' | '채널 맵' | '설정'
@@ -26,6 +28,8 @@ const TABS: Record<Role, Tab[]> = {
   volunteer: ['믹서', '상세', '점검', '대화', '기록'],
   reporter: ['믹서', '대화'],
 }
+const SUPPORT_TABS: Tab[] = ['믹서', '상세', '점검', '대화', '기록']
+const tabsOf = (me: Me) => (me.support ? SUPPORT_TABS : TABS[me.role])
 const ICONS: Record<Tab, string> = {
   믹서: 'M6 3v18M12 3v18M18 3v18M3.5 15h5M9.5 8h5M15.5 13h5',
   상세: 'M3 20h18M3 14c4 0 4-9 8-9s4 12 10 6',
@@ -84,7 +88,7 @@ function StatusBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
       <strong>소리지기</strong>
       <nav>
         {me &&
-          TABS[me.role].map((t) => (
+          tabsOf(me).map((t) => (
             <button
               key={t}
               className={t === '대화' ? 'small-only' : ''}
@@ -94,7 +98,7 @@ function StatusBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
               <svg viewBox="0 0 24 24" aria-hidden>
                 <path d={ICONS[t]} />
               </svg>
-              {t === '대화' && me.role === 'reporter' ? '신고' : t}
+              {t === '대화' && me.role === 'reporter' && !me.support ? '신고' : t}
             </button>
           ))}
       </nav>
@@ -108,7 +112,8 @@ function StatusBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
       <span className="push" />
       {newVersion && <button onClick={() => setTab('설정')}>새 버전이 있습니다</button>}
       {devices !== undefined && <span className="dim">원격 {devices}대</span>}
-      {me && !me.local && (
+      {me?.support && <span className="dim">원격 지원 · 보기와 제안만</span>}
+      {me && !me.local && !me.support && (
         <button
           title="이 기기의 접속을 끝냅니다"
           onClick={async () => {
@@ -303,12 +308,13 @@ export function App() {
   })
   const phase = useStore((s) => (s.online ? s.status?.phase : undefined))
   const toast = useStore((s) => s.toast)
-  const role = useStore((s) => s.me?.role)
+  const me = useStore((s) => s.me)
+  const role = me?.role
   const needPin = useStore((s) => s.needPin)
   const service = useStore((s) => s.shared.service)
   const viewOnly = useStore((s) => s.shared.viewOnly)
   // 다른 역할로 다시 들어오면 못 쓰는 탭에 남아 있을 수 있다
-  const shown = role && !TABS[role].includes(tab) ? '믹서' : tab
+  const shown = me && !tabsOf(me).includes(tab) ? '믹서' : tab
   if (needPin)
     return (
       <>
@@ -327,6 +333,7 @@ export function App() {
           <span>보기만 하는 중 — 이 프로그램으로는 믹서가 바뀌지 않습니다</span>
         </div>
       )}
+      <SupportBar />
       <Alerts />
       <Reports onAsk={() => setTab('대화')} />
       {/* 다 읽기 전에는 만질 수 없게 한다 */}
@@ -358,7 +365,11 @@ export function App() {
           {shown === '채널 맵' && <StripMap />}
           {shown === '설정' && <Settings connect={<Connect />} />}
         </main>
-        {role === 'reporter' ? <ReportForm /> : <Chat onSettings={() => setTab('설정')} />}
+        {role === 'reporter' && !me?.support ? (
+          <ReportForm />
+        ) : (
+          <Chat onSettings={() => setTab('설정')} />
+        )}
       </div>
       <footer>
         버전 {version} · 개발 KIM YEONGDO ·{' '}

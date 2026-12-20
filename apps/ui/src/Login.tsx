@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { login } from './store.ts'
+import { login, supportKey } from './store.ts'
 
 /** 원격 기기가 처음 들어올 때 */
 export function Login() {
@@ -7,6 +7,8 @@ export function Login() {
   const [pin, setPin] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  if (supportKey)
+    return <p className="page">원격 지원이 끝났거나 링크가 맞지 않습니다. 새 링크를 받아 주세요.</p>
   return (
     <form
       className="card connect"

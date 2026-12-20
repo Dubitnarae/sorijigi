@@ -3,7 +3,7 @@ import { encode } from 'uqr'
 import { ROLES, type Role } from '../../../packages/shared/mixer.ts'
 import { api, ask, toast, tryCall, useStore } from './store.ts'
 
-function Qr({ text }: { text: string }) {
+export function Qr({ text }: { text: string }) {
   const { data, size } = encode(text, { border: 2 })
   const path = data
     .flatMap((row, y) => row.map((on, x) => (on ? `M${x} ${y}h1v1h-1z` : '')))

@@ -14,6 +14,7 @@ import {
   type Proposal,
   PLACES,
   quickText,
+  SUPPORT_NAME,
   SYMPTOMS,
   type Provider,
   type QuickPick,
@@ -30,7 +31,15 @@ import type { X32Client } from '../mixer/client.ts'
 import type { Analysis } from '../state/analysis.ts'
 import { diagnose } from './diagnose.ts'
 import { systemPrompt } from './prompt.ts'
-import { ADAPTERS, AiError, explain, SkipError, type Reply, type Result } from './providers.ts'
+import {
+  ADAPTERS,
+  AiError,
+  explain,
+  SkipError,
+  type Call,
+  type Reply,
+  type Result,
+} from './providers.ts'
 import {
   naming,
   overview,
@@ -45,6 +54,7 @@ const ROUNDS = 8
 const HISTORY_TURNS = 20
 const CHAT_KEEP = 200
 const QUESTION_MAX = 500
+const SAY_MAX = 1000
 const NO_AI: AiSettings = {
   fast: null,
   precise: null,
@@ -361,6 +371,24 @@ export class Assistant {
     else this.#add({ role: 'ai', text, rule })
   }
 
+  say(role: 'user' | 'ai', who: string, raw: unknown) {
+    const text = String(raw ?? '')
+      .trim()
+      .slice(0, SAY_MAX)
+    if (!text) throw new Error('보낼 글을 적어 주세요.')
+    this.#add({ role, who, text })
+  }
+
+  /** 원격 지원이 쓰는 도구. 제안은 카드로만 뜨고 적용은 교회에서 누른다 */
+  async support(call: Call, hide: boolean): Promise<{ text: string; error?: boolean }> {
+    const out = await runTool(call, this.#context({ name: SUPPORT_NAME, role: 'volunteer' }, hide))
+    // 되묻기 버튼은 교회의 AI 로 이어지므로 원격 지원은 글(say)로 묻는다
+    if ('question' in out) return { text: '없는 도구입니다.', error: true }
+    if (!('proposal' in out)) return out
+    this.#propose('원격 지원에서 보낸 제안입니다.', out.proposal, { who: SUPPORT_NAME })
+    return { text: `교회 화면에 제안 카드를 띄웠습니다(대화 ${this.#lastId}번).` }
+  }
+
   /** 변경 요약을 한 단락으로 다시 쓴다. facts 는 이름을 뺄지 받아 글을 만든다 */
   async rewrite(facts: (hide: boolean) => string): Promise<string> {
     const slot = this.#settings.fast ?? this.#settings.precise
@@ -472,7 +500,7 @@ export class Assistant {
 
   // ── 제안 카드 ──
 
-  #propose(text: string, proposal: Proposal, from: Pick<ChatItem, 'rule' | 'model'>) {
+  #propose(text: string, proposal: Proposal, from: Pick<ChatItem, 'rule' | 'model' | 'who'>) {
     this.#add({ role: 'ai', text, proposal, ...from })
     // 검사한 뒤 카드를 띄우기까지 사이에 바뀌었을 수 있다
     this.changed(Object.fromEntries(this.#d.client()?.values ?? []))

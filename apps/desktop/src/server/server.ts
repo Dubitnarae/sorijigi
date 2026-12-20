@@ -12,6 +12,7 @@ import {
   PC_NAME,
   quickText,
   SCENES,
+  SUPPORT_NAME,
   SYMPTOMS,
   PLACES,
   type Alert,
@@ -22,10 +23,12 @@ import {
   type Me,
   type MeterFrame,
   type MixerStatus,
+  type Precheck,
   type RemoteState,
   type Report,
   type ServerMessage,
   type Shared,
+  type SupportState,
   type Values,
 } from '../../../../packages/shared/mixer.ts'
 import { Assistant, type Secret } from '../ai/assistant.ts'
@@ -40,9 +43,10 @@ import { config } from '../state/config.ts'
 import { gainsIn, precheck } from '../state/precheck.ts'
 import { ServiceMode } from '../state/service.ts'
 import { summarize } from '../state/summary.ts'
-import { naming } from '../ai/tools.ts'
+import { naming, TOOLS } from '../ai/tools.ts'
 import type { Updater } from '../updater.ts'
 import type { Sim } from '../../../../tools/x32-sim/sim.ts'
+import { mask, supportKey, type OpenTunnel, type Tunnel } from './support.ts'
 import { createAccess, isLan, lanAddresses, type Session } from './access.ts'
 
 const FLUSH_MS = 50 // 바뀐 값을 모아서 보내는 간격
@@ -53,6 +57,10 @@ const SLOT_MS = 5000
 const PING_MS = 10_000
 const MAX_REPORTS = 20
 const KICKED = 4001
+const SUPPORT_MS = 3600_000
+const GOODBYE_MS = 500
+const SUPPORT_BODY = 64 * 1024
+const SUPPORT_LOG = 200 // 처음 훑을 때 주는 기록 줄 수
 const ALERT_MS = 250
 const REFIND_MS = 10_000
 const HOT_DB = -3 // 메인이 이보다 크면 소리를 키우는 제안을 막는다
@@ -72,10 +80,19 @@ const rounded = (m: MeterFrame): MeterFrame => {
   return { ch: r(m.ch), bus: r(m.bus), mtx: r(m.mtx), main: r(m.main) }
 }
 
-/** 이어진 화면 하나. me 가 없으면 아직 PIN 을 넣지 않은 기기 */
-type Peer = { ws: WebSocket; ip: string; me?: Me; session?: Session; seen: boolean }
+/** 이어진 화면 하나. me 가 없으면 아직 PIN 을 넣지 않은 기기, outside 는 인터넷 쪽 문으로 온 것 */
+type Peer = {
+  ws: WebSocket
+  ip: string
+  me?: Me
+  session?: Session
+  seen: boolean
+  outside?: boolean
+}
 /** 신고자가 부를 수 있는 기능. 나머지는 모두 막는다 */
 const REPORTER_CAN = new Set<keyof Api>(['report', 'logout', 'logError'])
+/** 원격 지원이 부를 수 있는 기능. 믹서를 바꾸는 것은 하나도 없다 */
+const SUPPORT_CAN = new Set<keyof Api>(['history', 'precheck', 'diagnose', 'say', 'logError'])
 /** 화면이 저절로 부르거나 너무 잦아 기록하지 않는 기능. 변경은 변경 이력에 남는다 */
 const QUIET = new Set<keyof Api>(['change', 'history', 'handover', 'logError'])
 
@@ -105,6 +122,9 @@ export type Options = {
   secret: Secret
   /** 설치한 프로그램일 때만 있다 */
   updater?: Updater
+  version?: string
+  /** 원격 지원 때 인터넷 쪽 문을 연다. 없으면 원격 지원을 쓸 수 없다 */
+  openTunnel?: OpenTunnel
   /** 시험용 가짜 AI 서버 */
   aiURL?: string
 }
@@ -124,6 +144,8 @@ export async function startServer({
   find = discover,
   secret,
   updater,
+  version = '',
+  openTunnel,
   aiURL,
 }: Options) {
   let client: X32Client | undefined
@@ -202,14 +224,27 @@ export async function startServer({
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg))
   }
   /** 대화·기록·신고는 신고자에게, 원격 관리와 새 버전은 관리자가 아닌 사람에게 보내지 않는다 */
-  const maySee = (me: Me, t: ServerMessage['t']) =>
-    t === 'remote' || t === 'update'
+  const maySee = (me: Me, t: ServerMessage['t']) => {
+    if (t === 'support') return me.local
+    return t === 'remote' || t === 'update'
       ? me.role === 'admin'
-      : me.role !== 'reporter' || !['chat', 'log', 'reports'].includes(t)
+      : me.role !== 'reporter' || !!me.support || !['chat', 'log', 'reports'].includes(t)
+  }
+  /** 사람이 적은 이름들. 이름을 보내지 않기로 한 원격 지원에서 글 속의 이름을 지울 때 쓴다 */
+  const names = () => [
+    ...settings.strips().flatMap((s) => [s.name, s.place, s.memo]),
+    ...[...(client?.values ?? [])].flatMap(([a, v]) =>
+      a.endsWith('/config/name') ? [String(v)] : [],
+    ),
+    ...access.sessions().map((s) => s.name),
+  ]
+  const forPeer = <T>(me: Me | undefined, v: T): T =>
+    me?.support && !support?.names ? mask(v, names()) : v
   const broadcast = (msg: ServerMessage, to: (p: Peer) => boolean = () => true) => {
     const text = JSON.stringify(msg)
     for (const p of peers)
-      if (p.me && maySee(p.me, msg.t) && to(p) && p.ws.readyState === p.ws.OPEN) p.ws.send(text)
+      if (p.me && maySee(p.me, msg.t) && to(p) && p.ws.readyState === p.ws.OPEN)
+        p.ws.send(p.me.support ? JSON.stringify(forPeer(p.me, msg)) : text)
   }
 
   const updateState = (): ServerMessage => ({ t: 'update', update: updater?.state() ?? null })
@@ -301,6 +336,162 @@ export async function startServer({
     remote?.http.close()
     remote?.http.closeAllConnections()
     remote = undefined
+  }
+
+  // ── 원격 지원: 요청한 동안만 인터넷 쪽에 여는 세 번째 문 ──
+  type Support = {
+    http: Server
+    wss: WebSocketServer
+    key: ReturnType<typeof supportKey>
+    /** 채널 이름과 사람 이름도 보내는지 */
+    names: boolean
+    until: number
+    timer: NodeJS.Timeout
+    tunnel?: Tunnel
+  }
+  let support: Support | undefined
+  const supportState = (): SupportState | null =>
+    support
+      ? {
+          stage: support.tunnel ? 'on' : 'starting',
+          url: support.tunnel ? `${support.tunnel.url}/#${support.key.text}` : '',
+          until: support.until,
+          watching: [...peers].filter((p) => p.me?.support).length,
+        }
+      : null
+  const tellSupport = () => broadcast({ t: 'support', support: supportState() })
+
+  async function startSupport(names: boolean) {
+    if (!openTunnel) throw new Error('여기서는 원격 지원을 쓸 수 없습니다.')
+    if (support) throw new Error('이미 원격 지원 중입니다.')
+    const server = createServer((req, res) =>
+      req.url === '/support' ? supportApi(req, res) : files(req, res),
+    )
+    const wssSupport = new WebSocketServer({
+      server,
+      maxPayload: SUPPORT_BODY,
+      verifyClient: ({ origin }: { origin: string }) => origin === mine.tunnel?.url,
+    })
+    const mine: Support = {
+      http: server,
+      wss: wssSupport,
+      key: supportKey(),
+      names,
+      until: Date.now() + SUPPORT_MS,
+      timer: setTimeout(() => stopSupport('시간이 다 됨'), SUPPORT_MS),
+    }
+    support = mine
+    wssSupport.on('connection', (ws) => {
+      const peer: Peer = { ws, ip: SUPPORT_NAME, seen: true, outside: true }
+      ws.on('pong', () => (peer.seen = true))
+      serve(peer)
+      send(ws, { t: 'login' })
+    })
+    tellSupport()
+    try {
+      server.listen(0, '127.0.0.1')
+      await once(server, 'listening')
+      const tunnel = await openTunnel((server.address() as { port: number }).port, () => {
+        if (support === mine) stopSupport('인터넷 연결이 끊김')
+      })
+      // 여는 사이에 끝냈으면 바로 닫는다
+      if (support !== mine) return tunnel.close()
+      mine.tunnel = tunnel
+    } catch (e) {
+      if (support === mine) stopSupport('열지 못함')
+      throw e
+    }
+    log.add('support', { on: true, names })
+    tellSupport()
+    broadcast({ t: 'shared', shared: shared() })
+  }
+  function stopSupport(why: string) {
+    if (!support) return
+    const s = support
+    support = undefined
+    clearTimeout(s.timer)
+    for (const ws of s.wss.clients) ws.close(KICKED, 'support ended')
+    // 터널을 바로 닫으면 끝났다는 신호가 가지 못해 개발자 화면이 이어진 것처럼 남는다
+    setTimeout(
+      () => {
+        for (const ws of s.wss.clients) ws.terminate()
+        s.tunnel?.close()
+      },
+      closed ? 0 : GOODBYE_MS,
+    )
+    s.wss.close()
+    s.http.close()
+    s.http.closeAllConnections()
+    log.add('support', { on: false, why })
+    if (closed) return
+    tellSupport()
+    broadcast({ t: 'shared', shared: shared() })
+  }
+  const parsed = (text: string): unknown => {
+    try {
+      return JSON.parse(text)
+    } catch {
+      return text // 글로 된 답이거나, 적는 도중에 PC 가 꺼진 기록 줄
+    }
+  }
+  /** 브라우저 없이 읽는 문(docs/SUPPORT.md). GET 은 한 번에 훑어보기, POST 는 도구 하나 */
+  async function supportApi(req: IncomingMessage, res: ServerResponse) {
+    const reply = (code: number, body: unknown) =>
+      void res
+        .writeHead(code, { 'content-type': 'application/json; charset=utf-8' })
+        .end(JSON.stringify(body, null, 1))
+    const now = support
+    if (!now?.key.ok(req.headers.authorization?.replace(/^Bearer /, '')))
+      return reply(401, { error: '열쇠가 맞지 않거나 지원이 끝났습니다.' })
+    try {
+      if (req.method !== 'POST') return reply(200, await supportReport(!now.names))
+      const parts: Buffer[] = []
+      let size = 0
+      for await (const part of req) {
+        parts.push(part)
+        if ((size += part.length) > SUPPORT_BODY) return reply(413, { error: '너무 깁니다.' })
+      }
+      const { tool, input = {} } = JSON.parse(Buffer.concat(parts).toString('utf8'))
+      // 글을 받는 사이에 끝났을 수 있다
+      if (support !== now) return reply(401, { error: '지원이 끝났습니다.' })
+      if (tool === 'say') {
+        assistant.say('ai', SUPPORT_NAME, input.text)
+        return reply(200, { result: '보냈습니다.' })
+      }
+      const r = await assistant.support({ id: '', name: String(tool), input }, !now.names)
+      reply(r.error ? 400 : 200, { [r.error ? 'error' : 'result']: parsed(r.text) })
+    } catch (e) {
+      reply(400, { error: (e as Error).message })
+    }
+  }
+  /** 무엇이 잘못됐는지 처음 훑을 때 볼 것. hide 면 이름을 뺀다 */
+  async function supportReport(hide: boolean) {
+    const look = async (name: string) =>
+      parsed((await assistant.support({ id: '', name, input: {} }, hide)).text)
+    const report = {
+      app: 'sorijigi-support',
+      version,
+      at: new Date().toLocaleString('sv'),
+      demo: !!demo,
+      view_only: engine.viewOnly,
+      mixer: client?.status ?? null,
+      overview: await look('get_overview'),
+      precheck: await checkNow().catch((e: Error) => e.message),
+      spectrum: await look('get_spectrum_summary'),
+      feedback: await look('get_feedback_alerts'),
+      changes: await look('get_recent_changes'),
+      chat: assistant.chat().items.slice(-20),
+      log: log.read().slice(-SUPPORT_LOG).map(parsed),
+      tools: [
+        ...TOOLS.filter((t) => t.name !== 'ask_user_choice').map((t) => ({
+          name: t.name,
+          description: t.description,
+          schema: t.schema,
+        })),
+        { name: 'say', description: '교회 화면의 대화에 글을 남긴다. input: {"text": "…"}' },
+      ],
+    }
+    return hide ? mask(report, names()) : report
   }
 
   /** 지금 누가 움직이는 값인지. 같은 페이더를 두 사람이 잡고 씨름하지 않게 한다 */
@@ -403,6 +594,7 @@ export async function startServer({
 
   const shared = (): Shared => ({
     service: engine.service,
+    support: !!support?.tunnel,
     viewOnly: engine.viewOnly,
     demo: demo?.scene ?? null,
     slots: settings.slots(),
@@ -417,6 +609,19 @@ export async function startServer({
   /** 암호화되지 않은 Wi-Fi 로 키나 PIN 이 오가지 않게 한다 */
   const pcOnly = (who: Me) => {
     if (!who.local) throw new Error('방송실 PC에서만 할 수 있습니다.')
+  }
+  async function checkNow(): Promise<Precheck> {
+    if (client?.status.phase !== 'ready') throw new Error('믹서와 연결된 뒤에 점검할 수 있습니다.')
+    const scene = await client.scene()
+    const base: { at: number; gains: Values } | null = JSON.parse(
+      db.getSetting('gainBase') ?? 'null',
+    )
+    const values = Object.fromEntries(client.values)
+    return {
+      scene,
+      baseAt: base?.at ?? null,
+      findings: precheck(values, settings.strips(), base?.gains),
+    }
   }
   /** 화면이 부를 수 있는 기능. 인자는 밖에서 온 값이므로 그대로 믿지 않는다 */
   const api: {
@@ -443,20 +648,7 @@ export async function startServer({
       const name = engine.snapshots().find((s) => s.id === Number(id))?.reason
       return engine.restore(who, `복원: ${name}`, engine.diff(who, Number(id)))
     },
-    async precheck() {
-      if (client?.status.phase !== 'ready')
-        throw new Error('믹서와 연결된 뒤에 점검할 수 있습니다.')
-      const scene = await client.scene()
-      const base: { at: number; gains: Values } | null = JSON.parse(
-        db.getSetting('gainBase') ?? 'null',
-      )
-      const values = Object.fromEntries(client.values)
-      return {
-        scene,
-        baseAt: base?.at ?? null,
-        findings: precheck(values, settings.strips(), base?.gains),
-      }
-    },
+    precheck: checkNow,
     saveGains(who) {
       adminOnly(who)
       const gains = gainsIn(engine.current())
@@ -516,7 +708,7 @@ export async function startServer({
       broadcast({ t: 'shared', shared: shared() })
       return missing
     },
-    exportLog(who) {
+    async exportLog(who) {
       // 대화와 이름이 들어 있어 암호화되지 않은 Wi-Fi 로는 보내지 않는다
       pcOnly(who)
       const changes = appDb.sql
@@ -530,13 +722,9 @@ export async function startServer({
         config: JSON.parse(config(appDb).exportAll()),
         mixer: demo ? null : { status: client?.status, values: engine.current() },
         changes,
-        log: log.read().map((line) => {
-          try {
-            return JSON.parse(line)
-          } catch {
-            return line // 적는 도중에 PC 가 꺼진 줄
-          }
-        }),
+        // 인터넷이 안 되어 원격 지원을 못 열 때 이 파일로 대신한다
+        now: { ...(await supportReport(false)), log: undefined, tools: undefined },
+        log: log.read().map(parsed),
       })
     },
     logError: (who, text) => log.add('ui-error', { who: who.name, error: scrub(text) }),
@@ -559,7 +747,26 @@ export async function startServer({
       if (handover()?.at !== old.at) throw new Error('그사이 새 요약이 만들어졌습니다.')
       return saveHandover({ ...old, ai: text })
     },
-    diagnose: (who, quick, target) => assistant.diagnose(who, quick, target) as unknown as void,
+    diagnose: (who, quick, target) =>
+      assistant.diagnose(
+        // 진단은 안내나 카드만 만든다. 적용은 교회에서 누른다
+        who.support ? { name: SUPPORT_NAME, role: 'volunteer' } : who,
+        quick,
+        target,
+      ) as unknown as void,
+    say(who, text) {
+      if (!who.support) throw new Error('원격 지원에서만 쓸 수 있습니다.')
+      assistant.say('ai', SUPPORT_NAME, text)
+    },
+    async startSupport(who, problem, names) {
+      pcOnly(who)
+      await startSupport(names === true)
+      const text = String(problem ?? '')
+        .trim()
+        .slice(0, 300)
+      if (support) assistant.say('user', who.name, `원격 지원을 요청했습니다. ${text}`)
+    },
+    stopSupport: (who) => stopSupport(who.name),
     saveStrip(who, info) {
       adminOnly(who)
       settings.saveStrip(info)
@@ -667,11 +874,20 @@ export async function startServer({
       { t: 'reports', reports },
       { t: 'remote', remote: remoteState() },
       updateState(),
+      { t: 'support', support: supportState() },
     ]
-    for (const m of first) if (maySee(me, m.t)) send(peer.ws, m)
+    for (const m of first) if (maySee(me, m.t)) send(peer.ws, forPeer(me, m))
     if (session) tellRemote()
   }
   async function enter(peer: Peer, { name, args }: ClientMessage): Promise<unknown> {
+    // 인터넷 쪽에서는 지원 열쇠만 받는다. 교회 PIN 은 여기서 맞혀 볼 수 없다
+    if (peer.outside) {
+      if (name !== 'resume') throw new Error('원격 지원 링크로만 들어올 수 있습니다.')
+      if (!support?.key.ok(args[0])) return false
+      welcome(peer, { name: SUPPORT_NAME, role: 'reporter', local: false, support: true })
+      tellSupport()
+      return true
+    }
     if (name === 'resume') {
       const s = access.resume(args[0])
       if (s) welcome(peer, { name: s.name, role: s.role, local: false }, s)
@@ -685,12 +901,13 @@ export async function startServer({
   async function run(peer: Peer, msg: ClientMessage): Promise<unknown> {
     if (!Array.isArray(msg.args)) throw new Error('모르는 요청입니다.')
     const { me, session } = peer
+    if (peer.outside && !support) throw new Error('원격 지원이 끝났습니다.')
     if (!me) return enter(peer, msg)
     if (session && !access.valid(session)) {
       dropStale()
       throw new Error('접속 시간이 끝났습니다. PIN을 다시 넣어 주세요.')
     }
-    if (me.role === 'reporter' && !REPORTER_CAN.has(msg.name))
+    if (me.role === 'reporter' && !(me.support ? SUPPORT_CAN : REPORTER_CAN).has(msg.name))
       throw new Error('보기만 할 수 있는 역할입니다.')
     if (msg.name === 'change') {
       const [items, confirmed] = msg.args as Parameters<Api['change']>
@@ -714,6 +931,7 @@ export async function startServer({
     ws.on('close', () => {
       peers.delete(peer)
       if (peer.session) tellRemote()
+      if (peer.outside) tellSupport()
     })
     ws.on('error', () => {})
     ws.on('message', async (raw) => {
@@ -726,7 +944,7 @@ export async function startServer({
       if (typeof msg?.id !== 'number') return
       try {
         const value = await run(peer, msg)
-        send(ws, { t: 'reply', id: msg.id, value })
+        send(ws, { t: 'reply', id: msg.id, value: forPeer(peer.me, value) })
         const who = peer.me?.name
         // 인자에는 키나 PIN 이 있을 수 있어 적지 않는다
         if (!QUIET.has(msg.name)) log.add('call', { name: msg.name, who })
@@ -822,6 +1040,7 @@ export async function startServer({
       clearInterval(remoteMeterTimer)
       clearInterval(pingTimer)
       closeRemote()
+      stopSupport('프로그램을 끔')
       assistant.close()
       client?.close()
       for (const ws of wss.clients) ws.terminate()
