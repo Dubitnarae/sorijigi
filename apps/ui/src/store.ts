@@ -15,6 +15,7 @@ import {
   type Report,
   type ServerMessage,
   type Shared,
+  type UpdateState,
   type Value,
   type Values,
 } from '../../../packages/shared/mixer.ts'
@@ -28,6 +29,7 @@ type Store = {
   held: Record<string, string>
   reports: Report[]
   remote: RemoteState | null
+  update: UpdateState | null
   status: MixerStatus | null
   values: Values
   shared: Shared
@@ -45,6 +47,7 @@ let store: Store = {
   held: {},
   reports: [],
   remote: null,
+  update: null,
   status: null,
   values: {},
   shared: {
@@ -164,6 +167,7 @@ function open() {
     else if (m.t === 'held') hold(m.address, m.name)
     else if (m.t === 'reports') set({ reports: m.reports })
     else if (m.t === 'remote') set({ remote: m.remote })
+    else if (m.t === 'update') set({ update: m.update })
     else if (m.t === 'log')
       set({
         log: [m.entry, ...store.log.filter((l) => l.id !== m.entry.id)].toSorted(

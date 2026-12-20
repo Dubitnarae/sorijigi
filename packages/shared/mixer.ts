@@ -56,6 +56,13 @@ export type RemoteState = {
   devices: { id: number; name: string; role: Role; ip: string; at: number; online: boolean }[]
   error?: string
 }
+/** found: 받을지 묻는 중, ready: 프로그램을 끄면 설치 */
+export type UpdateState = {
+  version: string
+  notes: string
+  stage: 'found' | 'loading' | 'ready'
+  percent: number
+}
 export type Source = 'manual' | 'proposal' | 'restore'
 export type ChangeItem = { address: string; value: Value }
 /** 변경 이력 한 줄. 되돌리기는 before 로 한다 */
@@ -200,6 +207,9 @@ export type Api = {
   /** 빈 글이면 그 역할의 접속을 막는다 */
   savePin: (role: Role, pin: string) => void
   kick: (deviceId: number) => void
+  /** 새 버전이 있으면 true */
+  checkUpdate: () => boolean
+  downloadUpdate: () => void
 }
 
 export type Provider = 'claude' | 'gemini' | 'openai'
@@ -281,6 +291,7 @@ export type ServerMessage =
   | { t: 'held'; address: string; name: string }
   | { t: 'reports'; reports: Report[] }
   | { t: 'remote'; remote: RemoteState }
+  | { t: 'update'; update: UpdateState | null }
   | { t: 'reply'; id: number; value?: unknown; error?: string }
 /** 화면 → 서버 */
 export type ClientMessage = { id: number; name: keyof Api; args: unknown[] }

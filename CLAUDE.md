@@ -24,3 +24,11 @@
 - npm run sim: 가상 믹서 실행
 - npm test: 전체 테스트
 - npm run eval -- claude 모델이름: AI 평가 30문장(환경 변수 SORIJIGI_AI_KEY, 실제 요금이 나감)
+- npm run dist: 설치 파일 만들기(dist/, 끝에 깨짐 검사)
+
+## 릴리스
+
+1. package.json 버전을 올리고 npm run dist. 깨졌다고 나오면 다시 한다.
+2. 설치해 보고 dist/win-unpacked와 설치 폴더가 같은지, 앱이 켜지는지 확인한다.
+3. gh release create vX.Y.Z 에 exe, exe.blockmap, latest.yml 세 개를 올린다. 설명은 앱 안에 그대로 보인다.
+4. verify_release.ps1 -Repo Dubitnarae/sorijigi -Tag vX.Y.Z -Files ... 로 올라간 파일을 대조한다.

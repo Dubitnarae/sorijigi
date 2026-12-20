@@ -51,6 +51,9 @@ function StatusBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   const devices = useStore((s) =>
     s.remote?.on ? s.remote.devices.filter((d) => d.online).length : undefined,
   )
+  const newVersion = useStore(
+    (s) => s.me?.local && !s.shared.service && s.update?.stage === 'found',
+  )
   const phase = online ? (status?.phase ?? 'none') : 'app'
   const text = {
     app: '프로그램과 연결이 끊겼습니다',
@@ -83,6 +86,7 @@ function StatusBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
         </span>
       )}
       <span className="push" />
+      {newVersion && <button onClick={() => setTab('설정')}>새 버전이 있습니다</button>}
       {devices !== undefined && <span className="dim">원격 {devices}대</span>}
       {me && !me.local && (
         <button
@@ -227,7 +231,12 @@ export function App() {
         </main>
         {role === 'reporter' ? <ReportForm /> : <Chat onSettings={() => setTab('설정')} />}
       </div>
-      <footer>버전 {version} · 개발 KIM YEONGDO</footer>
+      <footer>
+        버전 {version} · 개발 KIM YEONGDO ·{' '}
+        <a href="/guide.html" target="_blank">
+          사용법
+        </a>
+      </footer>
       <Ask />
       {toast && (
         <div className="toast" role="alert">

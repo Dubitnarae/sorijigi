@@ -37,6 +37,7 @@ import { config } from '../state/config.ts'
 import { ServiceMode } from '../state/service.ts'
 import { summarize } from '../state/summary.ts'
 import { naming } from '../ai/tools.ts'
+import type { Updater } from '../updater.ts'
 import { createAccess, isLan, lanAddresses, type Session } from './access.ts'
 
 const FLUSH_MS = 50 // 바뀐 값을 모아서 보내는 간격
@@ -81,6 +82,8 @@ type Options = {
   remoteHost?: string
   find?: typeof discover
   secret: Secret
+  /** 설치한 프로그램일 때만 있다 */
+  updater?: Updater
   /** 시험용 가짜 AI 서버 */
   aiURL?: string
 }
@@ -95,6 +98,7 @@ export async function startServer({
   remoteHost = '0.0.0.0',
   find = discover,
   secret,
+  updater,
   aiURL,
 }: Options) {
   let client: X32Client | undefined
@@ -169,9 +173,9 @@ export async function startServer({
   const send = (ws: WebSocket, msg: ServerMessage) => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg))
   }
-  /** 대화·기록·신고는 신고자에게, 원격 관리는 관리자가 아닌 사람에게 보내지 않는다 */
+  /** 대화·기록·신고는 신고자에게, 원격 관리와 새 버전은 관리자가 아닌 사람에게 보내지 않는다 */
   const maySee = (me: Me, t: ServerMessage['t']) =>
-    t === 'remote'
+    t === 'remote' || t === 'update'
       ? me.role === 'admin'
       : me.role !== 'reporter' || !['chat', 'log', 'reports'].includes(t)
   const broadcast = (msg: ServerMessage, to: (p: Peer) => boolean = () => true) => {
@@ -179,6 +183,9 @@ export async function startServer({
     for (const p of peers)
       if (p.me && maySee(p.me, msg.t) && to(p) && p.ws.readyState === p.ws.OPEN) p.ws.send(text)
   }
+
+  const updateState = (): ServerMessage => ({ t: 'update', update: updater?.state() ?? null })
+  updater?.onChange(() => broadcast(updateState()))
 
   const access = createAccess(db)
   let remote: { http: Server; wss: WebSocketServer; port: number } | undefined
@@ -519,6 +526,17 @@ export async function startServer({
       access.kick(Number(id))
       dropStale()
     },
+    checkUpdate(who) {
+      pcOnly(who)
+      if (!updater) throw new Error('설치한 프로그램에서만 확인할 수 있습니다.')
+      return updater.check()
+    },
+    downloadUpdate(who) {
+      pcOnly(who)
+      // 방송과 같은 인터넷을 쓰므로 예배 중에는 큰 파일을 받지 않는다
+      if (engine.service) throw new Error('예배 모드에서는 새 버전을 받을 수 없습니다.')
+      return updater?.download() as unknown as void
+    },
   }
 
   /** 누구인지 정해졌으니 화면에 필요한 것을 모두 보낸다 */
@@ -533,6 +551,7 @@ export async function startServer({
       { t: 'chat', chat: assistant.chat() },
       { t: 'reports', reports },
       { t: 'remote', remote: remoteState() },
+      updateState(),
     ]
     for (const m of first) if (maySee(me, m.t)) send(peer.ws, m)
     if (session) tellRemote()
@@ -661,6 +680,7 @@ export async function startServer({
 
   return {
     url,
+    inService: () => engine.service,
     remoteURL: () => remote && `http://127.0.0.1:${remote.port}`,
     close() {
       closed = true

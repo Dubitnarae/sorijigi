@@ -7,6 +7,7 @@ import {
   type Limits,
   type StripInfo,
 } from '../../../packages/shared/mixer.ts'
+import { About } from './About.tsx'
 import { AiSetup } from './AiSetup.tsx'
 import { Remote } from './Remote.tsx'
 import { Schedule } from './Service.tsx'
@@ -233,6 +234,7 @@ export function Settings({ connect }: { connect: React.ReactNode }) {
         <LimitsForm />
       </div>
       <div>
+        <About />
         <Schedule />
         <Remote />
         <Backup />
