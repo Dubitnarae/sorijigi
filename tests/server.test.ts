@@ -31,6 +31,7 @@ const start = async (mixers: MixerInfo[] = []) =>
     port: 0,
     mixerPort: sim.port,
     find: async () => mixers,
+    secret: { seal: (t) => t, open: (t) => t },
   }))
 
 async function join1() {

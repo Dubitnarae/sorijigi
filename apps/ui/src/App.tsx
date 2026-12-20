@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { version } from '../../../package.json'
 import { label, stripName } from '../../../packages/shared/labels.ts'
 import { two, type MixerInfo } from '../../../packages/shared/mixer.ts'
+import { Chat } from './Chat.tsx'
 import { History } from './History.tsx'
 import { Mixer } from './Mixer.tsx'
 import { Settings, StripMap } from './Setup.tsx'
@@ -165,12 +166,15 @@ export function App() {
       <StatusBar tab={tab} setTab={setTab} />
       <Alerts />
       {/* 다 읽기 전에는 만질 수 없게 한다 */}
-      <main inert={tab === '믹서' && phase === 'syncing'} className={phase}>
-        {tab === '믹서' && (!phase || phase === 'offline' ? <Connect /> : <Mixer />)}
-        {tab === '기록' && <History />}
-        {tab === '채널 맵' && <StripMap />}
-        {tab === '설정' && <Settings connect={<Connect />} />}
-      </main>
+      <div className="with-chat">
+        <main inert={tab === '믹서' && phase === 'syncing'} className={phase}>
+          {tab === '믹서' && (!phase || phase === 'offline' ? <Connect /> : <Mixer />)}
+          {tab === '기록' && <History />}
+          {tab === '채널 맵' && <StripMap />}
+          {tab === '설정' && <Settings connect={<Connect />} />}
+        </main>
+        <Chat onSettings={() => setTab('설정')} />
+      </div>
       <footer>버전 {version} · 개발 KIM YEONGDO</footer>
       <Ask />
       {toast && (

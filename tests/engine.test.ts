@@ -27,6 +27,8 @@ beforeEach(async () => {
     limits: () => DEFAULT_LIMITS,
     isProtected: (a) => a.startsWith('/ch/10/'),
     isClipping: (a) => a === '/headamp/008/gain',
+    isHot: () => false,
+    isSilent: (a) => a.startsWith('/ch/16/'),
     onLog: (e) => logs.push(e),
   })
   await vi.waitFor(() => expect(client.status.phase).toBe('ready'), { timeout: 4000 })
@@ -105,6 +107,22 @@ test('그사이 다른 곳에서 바뀌었으면 덮어쓰기 전에 묻는다',
   expect(sim.get(FADER)).toBeCloseTo(-5, 1)
   expect(await engine.undo(admin, id, true)).toMatchObject({ ok: true })
   expect(sim.get(FADER)).toBeCloseTo(0, 1)
+})
+
+test('AI 제안은 4개까지이고, 카드를 만든 뒤 값이 바뀌었으면 확인으로도 덮어쓸 수 없다', async () => {
+  const propose = (items: { address: string; value: Value }[], from = 0) =>
+    engine.apply({
+      who: admin,
+      source: 'proposal',
+      items,
+      confirmed: true,
+      expected: new Map([[FADER, from]]),
+    })
+  expect(await propose([{ address: FADER, value: 2 }], -5)).toMatchObject({ ok: false, need: 'no' })
+  const five = [1, 2, 3, 5, 6].map((n) => ({ address: `/ch/0${n}/mix/fader`, value: -1 }))
+  expect(await propose(five)).toMatchObject({ ok: false, need: 'no' })
+  expect(sim.writes).toEqual([])
+  expect((await propose([{ address: FADER, value: 2 }])).ok).toBe(true)
 })
 
 test('한도는 화면 값이 아니라 믹서의 지금 값으로 따진다', async () => {
@@ -220,6 +238,21 @@ test.each<[string, Partial<Check>, 'no' | 'confirm' | undefined]>([
   ['팬텀: AI', { address: '/headamp/000/phantom', to: true, source: 'proposal' }, 'no'],
   ['보호 채널: 봉사자', { isProtected: true, role: 'volunteer', to: 1 }, 'no'],
   ['보호 채널: AI', { isProtected: true, source: 'proposal', to: 1 }, 'no'],
+  ['AI: 메인이 클 때 올리기', { source: 'proposal', hot: true, to: 1 }, 'no'],
+  [
+    'AI: 메인이 클 때 소리 켜기',
+    { address: '/ch/01/mix/on', source: 'proposal', hot: true, now: false, to: true },
+    'no',
+  ],
+  ['AI: 메인이 클 때 내리기', { source: 'proposal', hot: true, to: -1 }, undefined],
+  ['손: 메인이 클 때 올리기', { hot: true, to: 1 }, undefined],
+  ['AI: 무신호 채널 올리기', { source: 'proposal', silent: true, to: 1 }, 'no'],
+  [
+    'AI: 무신호 채널 켜기',
+    { address: '/ch/01/mix/on', source: 'proposal', silent: true, now: false, to: true },
+    'confirm',
+  ],
+  ['AI: 모니터 센드', { address: '/ch/01/mix/03/level', source: 'proposal', to: 2 }, 'confirm'],
   ['신고자', { role: 'reporter', to: -1 }, 'no'],
   ['신고자 되돌리기', { role: 'reporter', to: -1, source: 'restore' }, 'no'],
   ['라우팅', { address: '/config/routing/IN/1-8', to: 'A1-8' }, 'no'],

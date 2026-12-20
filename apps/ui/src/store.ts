@@ -6,6 +6,7 @@ import {
   type MeterFrame,
   type ChangeItem,
   type ChangeResult,
+  type Chat,
   type LogEntry,
   type MixerStatus,
   type ServerMessage,
@@ -21,6 +22,7 @@ type Store = {
   shared: Shared
   log: LogEntry[]
   alerts: Alert[]
+  chat: Chat
   toast: string
   /** 사람에게 묻는 중인 확인창 */
   ask: { text: string; answer: (yes: boolean) => void } | null
@@ -29,9 +31,15 @@ let store: Store = {
   online: false,
   status: null,
   values: {},
-  shared: { strips: [], limits: DEFAULT_LIMITS },
+  shared: {
+    strips: [],
+    limits: DEFAULT_LIMITS,
+    ai: { fast: null, precise: null, monthlyLimit: 0, hideNames: false },
+    aiKeys: [],
+  },
   log: [],
   alerts: [],
+  chat: { items: [], busy: false, spent: 0 },
   toast: '',
   ask: null,
 }
@@ -98,6 +106,7 @@ function open() {
       })
     else if (m.t === 'meters') for (const l of meterListeners) l(m.meters)
     else if (m.t === 'alerts') set({ alerts: m.alerts })
+    else if (m.t === 'chat') set({ chat: m.chat })
     else if (m.t === 'shared') set({ shared: m.shared })
     else if (m.t === 'log')
       set({
@@ -153,6 +162,8 @@ async function confirmed(run: (yes: boolean) => Promise<ChangeResult>): Promise<
 }
 export const change = (items: ChangeItem[]) => confirmed((yes) => api.change(items, yes))
 export const undo = (id: number) => confirmed((yes) => api.undo(id, yes))
+export const applyProposal = (chatId: number, option: number, half: boolean) =>
+  confirmed((yes) => api.applyProposal(chatId, option, half, yes))
 /** 실패하면 이유를 보여 주고 undefined */
 export async function tryCall<T>(p: Promise<T>): Promise<T | undefined> {
   try {

@@ -1,0 +1,118 @@
+// npm run eval -- claude 모델이름 [보낸글요금 받은글요금]
+// 키는 환경 변수 SORIJIGI_AI_KEY 로 받는다. 가상 믹서에서만 돌고, 실제 요금이 나간다.
+import { Assistant } from '../../apps/desktop/src/ai/assistant.ts'
+import { openDb } from '../../apps/desktop/src/db/db.ts'
+import { ChangeEngine } from '../../apps/desktop/src/engine/engine.ts'
+import { X32Client } from '../../apps/desktop/src/mixer/client.ts'
+import { Analysis } from '../../apps/desktop/src/state/analysis.ts'
+import {
+  DEFAULT_LIMITS,
+  type ChatItem,
+  type Provider,
+  type StripInfo,
+} from '../../packages/shared/mixer.ts'
+import { startSim } from '../x32-sim/sim.ts'
+import { CASES, type Want } from './cases.ts'
+
+const [provider, model, priceIn = '15', priceOut = '75'] = process.argv.slice(2)
+const key = process.env.SORIJIGI_AI_KEY
+if (!provider || !model || !key) {
+  console.log('쓰는 법: 환경 변수 SORIJIGI_AI_KEY 에 키를 넣고')
+  console.log('npm run eval -- claude|openai|gemini 모델 [보낸글요금 받은글요금]')
+  process.exit(1)
+}
+const METER_MS = 1500 // 미터가 쌓이고 하울링으로 판단될 때까지
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** 선택지 가운데 하나라도 원하는 방향이면 맞은 것으로 본다 */
+function matches(item: ChatItem, want: Want[]): boolean {
+  return want.some((w) => {
+    if (w === 'ask') return !!item.choices
+    if (w === 'tell') return item.role === 'ai' && !item.choices && !item.proposal
+    return !!item.proposal?.options.some((o) =>
+      o.items.some((i) => {
+        if (!w.move.test(i.address)) return false
+        const rise = Number(i.to) - Number(i.from)
+        return w.dir === 'any' || (w.dir === 'up' ? rise > 0 : rise < 0)
+      }),
+    )
+  })
+}
+
+const cast: StripInfo = {
+  id: 'bus/16',
+  name: '유튜브',
+  kind: '방송 송출',
+  grp: '',
+  place: '',
+  protected: false,
+  memo: '',
+}
+let right = 0
+let cost = 0
+const times: number[] = []
+for (const [n, c] of CASES.entries()) {
+  const sim = await startSim(0)
+  sim.scene = c.scene ?? 'normal'
+  for (const [address, value] of Object.entries(c.set ?? {})) sim.set(address, value)
+  const client = new X32Client('127.0.0.1', sim.port)
+  const analysis = new Analysis()
+  client.on('meters', (f) => analysis.add(f))
+  const db = openDb(':memory:')
+  const engine = new ChangeEngine({
+    db,
+    client: () => client,
+    limits: () => DEFAULT_LIMITS,
+    isProtected: () => false,
+    isClipping: () => false,
+    isHot: () => false,
+    isSilent: (a) =>
+      a.startsWith('/ch/') && analysis.summary(`ch/${Number(a.slice(4, 6))}`)?.noSignal === true,
+    onLog: () => {},
+  })
+  const assistant = new Assistant({
+    db,
+    engine,
+    client: () => client,
+    analysis: () => analysis,
+    alerts: () => analysis.alerts(['bus/16']),
+    strips: () => [cast],
+    limits: () => DEFAULT_LIMITS,
+    secret: { seal: (t) => t, open: (t) => t },
+    onChat: () => {},
+  })
+  assistant.saveKey(provider as Provider, key)
+  assistant.save({
+    fast: { provider: provider as Provider, model, price: [Number(priceIn), Number(priceOut)] },
+    precise: null,
+    monthlyLimit: 10,
+    hideNames: false,
+  })
+  while (client.status.phase !== 'ready') await wait(50)
+  await wait(METER_MS)
+
+  const start = performance.now()
+  await assistant.ask({ name: '평가', role: 'admin' }, c.say, false)
+  const seconds = (performance.now() - start) / 1000
+  times.push(seconds)
+  const { items, spent } = assistant.chat()
+  const item = items.at(-1)!
+  const ok = matches(item, c.want)
+  if (ok) right++
+  cost += spent
+  const moves = item.proposal?.options.map((o) =>
+    o.items.map((i) => `${i.address} ${i.from} → ${i.to}`).join(', '),
+  )
+  const answer = moves?.join(' | ') ?? `${item.text} ${item.choices?.join(' / ') ?? ''}`
+  console.log(`${ok ? '○' : '✕'} ${n + 1}. ${c.say} (${seconds.toFixed(1)}초)\n    ${answer}`)
+  if (sim.writes.length) throw new Error('승인 없이 믹서에 썼습니다!')
+  assistant.close()
+  client.close()
+  sim.close()
+  db.close()
+}
+const sorted = times.toSorted((a, b) => a - b)
+const pass = Math.ceil(CASES.length * 0.8)
+console.log(`
+${provider} ${model}: ${CASES.length}개 중 ${right}개 맞음(합격선 ${pass}개)
+가운데 시간 ${sorted[sorted.length >> 1].toFixed(1)}초, 가장 오래 ${sorted.at(-1)!.toFixed(1)}초, 요금 약 $${cost.toFixed(3)}`)

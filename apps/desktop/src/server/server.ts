@@ -17,6 +17,7 @@ import {
   type Values,
   type Who,
 } from '../../../../packages/shared/mixer.ts'
+import { Assistant, type Secret } from '../ai/assistant.ts'
 import type { Db } from '../db/db.ts'
 import { ChangeEngine } from '../engine/engine.ts'
 import { X32Client } from '../mixer/client.ts'
@@ -28,6 +29,8 @@ const FLUSH_MS = 50 // 바뀐 값을 모아서 보내는 간격
 const METER_MS = 66 // 화면 미터는 초당 15번이면 충분하다
 const ALERT_MS = 250
 const REFIND_MS = 10_000
+const HOT_DB = -3 // 메인이 이보다 크면 소리를 키우는 제안을 막는다
+const SILENT_MS = 30_000
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -49,6 +52,9 @@ type Options = {
   devOrigin?: string
   mixerPort?: number
   find?: typeof discover
+  secret: Secret
+  /** 시험용 가짜 AI 서버 */
+  aiURL?: string
 }
 
 export async function startServer({
@@ -58,6 +64,8 @@ export async function startServer({
   devOrigin,
   mixerPort,
   find = discover,
+  secret,
+  aiURL,
 }: Options) {
   let client: X32Client | undefined
   let newStatus: MixerStatus | undefined
@@ -67,19 +75,38 @@ export async function startServer({
   let analysis = new Analysis()
   let newMeters = false
   let alerts: Alert[] = []
+  const channelsOf = (address: string) => {
+    const head = address.match(/^\/headamp\/(\d{3})/)
+    return head
+      ? headampUsers(Object.fromEntries(client?.values ?? []), Number(head[1]))
+      : [Number(address.match(/^\/ch\/(\d\d)/)?.[1])]
+  }
   const engine = new ChangeEngine({
     db,
     client: () => client,
     limits: settings.limits,
     isProtected: (address) => settings.isProtected(address, client?.values),
-    isClipping(address) {
-      const head = address.match(/^\/headamp\/(\d{3})/)
-      const users = head
-        ? headampUsers(Object.fromEntries(client?.values ?? []), Number(head[1]))
-        : [Number(address.match(/^\/ch\/(\d\d)/)?.[1])]
-      return users.some((c) => analysis.clipping(`ch/${c}`))
+    isClipping: (address) => channelsOf(address).some((c) => analysis.clipping(`ch/${c}`)),
+    isHot: () => [1, 2].some((n) => (analysis.summary(`main/${n}`)?.peak ?? -128) >= HOT_DB),
+    isSilent(address) {
+      const users = channelsOf(address)
+      return (
+        users.length > 0 && users.every((c) => analysis.summary(`ch/${c}`, SILENT_MS)?.noSignal)
+      )
     },
     onLog: (entry) => broadcast({ t: 'log', entry }),
+  })
+  const assistant = new Assistant({
+    db,
+    engine,
+    client: () => client,
+    analysis: () => analysis,
+    alerts: () => alerts,
+    strips: settings.strips,
+    limits: settings.limits,
+    secret,
+    baseURL: aiURL,
+    onChat: () => broadcast({ t: 'chat', chat: assistant.chat() }),
   })
 
   const http = createServer(async (req, res) => {
@@ -118,6 +145,7 @@ export async function startServer({
 
   function connect(host: string) {
     client?.close()
+    assistant.expireAll()
     newStatus = undefined
     newValues = {}
     offlineSince = performance.now()
@@ -135,7 +163,10 @@ export async function startServer({
       analysis.add(frame)
       newMeters = true
     })
-    client.on('change', (v) => Object.assign(newValues, v))
+    client.on('change', (v) => {
+      Object.assign(newValues, v)
+      assistant.changed(v)
+    })
     db.setSetting('mixerIp', host)
     broadcast(fullState())
   }
@@ -149,7 +180,12 @@ export async function startServer({
     if (mixers.length === 1 && mixers[0].ip !== client?.status.host) connect(mixers[0].ip)
   }
 
-  const shared = (): Shared => ({ strips: settings.strips(), limits: settings.limits() })
+  const shared = (): Shared => ({
+    strips: settings.strips(),
+    limits: settings.limits(),
+    ai: assistant.settings(),
+    aiKeys: assistant.keys(),
+  })
   const adminOnly = (who: Who) => {
     if (who.role !== 'admin') throw new Error('관리자만 할 수 있습니다.')
   }
@@ -204,6 +240,31 @@ export async function startServer({
       settings.importAll(json)
       broadcast({ t: 'shared', shared: shared() })
     },
+    saveAiKey(who, provider, key) {
+      adminOnly(who)
+      assistant.saveKey(provider, key)
+      broadcast({ t: 'shared', shared: shared() })
+    },
+    saveAi(who, next) {
+      adminOnly(who)
+      assistant.save(next)
+      broadcast({ t: 'shared', shared: shared() })
+    },
+    aiModels(who, provider) {
+      adminOnly(who)
+      return assistant.models(provider)
+    },
+    testAi(who, slot) {
+      adminOnly(who)
+      return assistant.test(slot)
+    },
+    ask: (who, text, precise) => void assistant.ask(who, text, precise === true),
+    stopAi: (who) => assistant.stop(who),
+    newChat: (who) => assistant.clear(who),
+    applyProposal: (who, id, option, half, confirmed) =>
+      assistant.apply(who, Number(id), Number(option), half === true, confirmed === true),
+    rejectProposal: (who, id) => assistant.reject(who, Number(id)),
+    saveOutcome: (who, id, outcome) => assistant.saveOutcome(who, Number(id), outcome),
   }
 
   wss.on('connection', (ws) => {
@@ -211,6 +272,7 @@ export async function startServer({
     send(ws, fullState())
     send(ws, { t: 'shared', shared: shared() })
     send(ws, { t: 'alerts', alerts })
+    send(ws, { t: 'chat', chat: assistant.chat() })
     ws.on('error', () => {})
     ws.on('message', async (raw) => {
       let msg: ClientMessage
@@ -272,6 +334,7 @@ export async function startServer({
       clearInterval(watch)
       clearInterval(meterTimer)
       clearInterval(alertTimer)
+      assistant.close()
       client?.close()
       for (const ws of wss.clients) ws.terminate()
       wss.close()

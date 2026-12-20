@@ -1,30 +1,14 @@
 import { useState } from 'react'
 import {
   BUS_KINDS,
+  guessKind,
   KINDS,
   two,
   type Limits,
   type StripInfo,
 } from '../../../packages/shared/mixer.ts'
+import { AiSetup } from './AiSetup.tsx'
 import { api, ask, toast, tryCall, useStore } from './store.ts'
-
-/** 믹서에 적힌 이름으로 종류를 짐작한다. 맞지 않으면 사람이 고친다 */
-const GUESS: [RegExp, string][] = [
-  [/설교|목사|pastor|sermon/i, '설교'],
-  [/사회|대표기도|mc\b/i, '사회'],
-  [/코러스|bgv|choir|성가/i, '코러스'],
-  [/보컬|인도|싱어|vo[cx]|leader|singer/i, '보컬'],
-  [/킥|kick|^bd/i, '킥'],
-  [/스네어|snare|^sn\b/i, '스네어'],
-  [/탐|\btom/i, '탐'],
-  [/오버|심벌|하이햇|over|^oh|hat|\bhh/i, '심벌'],
-  [/베이스|bass/i, '베이스'],
-  [/일렉|elec|e\.?g(tr)?\b/i, '일렉 기타'],
-  [/어쿠|통기타|aco|a\.?g(tr)?\b/i, '어쿠스틱 기타'],
-  [/건반|피아노|신디|key|piano|syn/i, '건반'],
-  [/pc|노트북|music|play|bgm/i, '재생 음원'],
-]
-const guess = (name: string) => GUESS.find(([re]) => re.test(name))?.[1] ?? ''
 
 function StripRow({ id }: { id: string }) {
   const saved = useStore((s) => s.shared.strips.find((x) => x.id === id))
@@ -33,7 +17,7 @@ function StripRow({ id }: { id: string }) {
   const info: StripInfo = saved ?? {
     id,
     name: '',
-    kind: isCh ? guess(mixerName) : '',
+    kind: isCh ? guessKind(mixerName) : '',
     grp: '',
     place: '',
     protected: false,
@@ -232,7 +216,10 @@ function Backup() {
 export function Settings({ connect }: { connect: React.ReactNode }) {
   return (
     <div className="page two">
-      <LimitsForm />
+      <div>
+        <AiSetup />
+        <LimitsForm />
+      </div>
       <div>
         <Backup />
         {connect}

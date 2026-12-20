@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, shell } from 'electron'
+import { app, BrowserWindow, dialog, safeStorage, shell } from 'electron'
 import { openDb } from './db/db.ts'
 import { startServer } from './server/server.ts'
 
@@ -24,6 +24,11 @@ else {
         uiDir: join(import.meta.dirname, '../renderer'),
         port: PORT,
         devOrigin: dev && new URL(dev).origin,
+        // Windows 로그인 계정으로 잠그므로 DB 파일만 가져가서는 키를 읽을 수 없다
+        secret: {
+          seal: (text) => safeStorage.encryptString(text).toString('base64'),
+          open: (sealed) => safeStorage.decryptString(Buffer.from(sealed, 'base64')),
+        },
       })
       app.on('will-quit', () => {
         server.close()

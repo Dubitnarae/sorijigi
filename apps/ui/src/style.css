@@ -17,6 +17,7 @@ body {
 }
 
 button,
+textarea,
 input {
   font: inherit;
   color: inherit;
@@ -84,6 +85,10 @@ footer {
   flex: 1;
 }
 
+.inline button {
+  flex: none;
+}
+
 footer {
   padding: 8px 20px;
   text-align: center;
@@ -123,6 +128,11 @@ nav,
   flex: 1;
 }
 
+/* 채팅 패널을 뺀 너비에 맞춰 카드 줄 수를 정한다 */
+main {
+  container-type: inline-size;
+}
+
 main.syncing {
   opacity: 0.6;
 }
@@ -130,6 +140,7 @@ main.syncing {
 .mixer {
   padding: 12px 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
@@ -307,13 +318,13 @@ output {
   margin: 0;
 }
 
-@media (max-width: 1200px) {
+@container (max-width: 1200px) {
   .detail {
     grid-template-columns: 1fr 1fr;
   }
 }
 
-@media (max-width: 800px) {
+@container (max-width: 860px) {
   .detail {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -499,4 +510,117 @@ dialog button {
 .preview button,
 .card > button {
   margin-right: 8px;
+}
+
+.with-chat {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  align-items: start;
+}
+
+.chat {
+  position: sticky;
+  top: 71px;
+  height: calc(100vh - 71px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  background: #181b20;
+  border-left: 1px solid #2a2f37;
+}
+
+.chat header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.chat ul {
+  flex: 1;
+  overflow-y: auto;
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+
+.chat p {
+  margin: 4px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  resize: none;
+}
+
+.say.user {
+  justify-self: end;
+  max-width: 85%;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: #26415f;
+}
+
+.say.note {
+  color: #ffb454;
+}
+
+.options {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.option {
+  padding: 12px;
+  border: 1px solid #6b8fc7;
+  border-radius: 10px;
+  background: #1d2127;
+}
+
+.option.closed {
+  border-color: #3a404a;
+}
+
+.option h4 {
+  margin: 0 0 8px;
+}
+
+.felt {
+  display: grid;
+  gap: 8px;
+}
+
+.ai-setup fieldset {
+  margin: 12px 0;
+  border: 1px solid #3a404a;
+  border-radius: 8px;
+  display: grid;
+  gap: 8px;
+}
+
+.ai-setup .inline {
+  margin-bottom: 8px;
+}
+
+a {
+  color: #8fb4f0;
+}
+
+@media (max-width: 1000px) {
+  .with-chat {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chat {
+    position: static;
+    height: 70vh;
+  }
 }

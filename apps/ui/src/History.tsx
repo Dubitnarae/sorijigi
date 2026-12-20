@@ -7,7 +7,7 @@ const when = (at: number) =>
   new Date(at).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'medium' })
 const SOURCE = { manual: '직접 조작', proposal: 'AI 제안', restore: '되돌리기·복원' }
 
-function Change({ address, from, to }: { address: string; from: Value; to: Value }) {
+export function Change({ address, from, to }: { address: string; from: Value; to: Value }) {
   const name = useStore((s) => label(s.values, address))
   return (
     <div>

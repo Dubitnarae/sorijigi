@@ -51,6 +51,10 @@ export type Check = {
   isProtected: boolean
   /** 이 입력이 지금 찌그러지고 있음 */
   clipping?: boolean
+  /** 메인 출력이 이미 크다 */
+  hot?: boolean
+  /** 이 채널에 들어오는 소리가 없다 */
+  silent?: boolean
 }
 /** no: 안 됨, confirm: 한 번 더 확인하면 됨 */
 export type Verdict = { need: 'no' | 'confirm'; text: string } | undefined
@@ -73,10 +77,33 @@ function locked(kind: Kind | undefined, c: Check): Verdict {
   }
 }
 
+const LEVELS: Kind[] = ['fader', 'group', 'send', 'gain', 'eqGain']
+const louder = (kind: Kind, c: Check) =>
+  kind === 'on'
+    ? c.to === true
+    : kind === 'muteGroup'
+      ? c.to === false
+      : LEVELS.includes(kind) && (c.to as number) > (c.now as number)
+
+/** 「절반만 적용」의 값. dB 로 움직이는 항목만 절반이 되고 나머지는 그대로 */
+export const canHalve = (address: string) => LEVELS.includes(kindOf(address)!)
+export function halfway(address: string, from: Value, to: Value): Value {
+  if (!canHalve(address)) return to
+  const quiet = ['gain', 'eqGain'].includes(kindOf(address)!) ? -Infinity : QUIET_DB
+  const start = Math.max(from as number, quiet)
+  return start + (Math.max(to as number, quiet) - start) / 2
+}
+
 export function check(c: Check): Verdict {
   const kind = kindOf(c.address)
   const lock = locked(kind, c)
   if (lock || c.source === 'restore') return lock
+
+  if (c.source === 'proposal' && louder(kind!, c)) {
+    if (c.hot) return no('메인 출력이 이미 커서 소리를 더 키우는 제안은 할 수 없습니다.')
+    if (c.silent && kind !== 'on')
+      return no('들어오는 소리가 없는 채널입니다. 마이크 전원·배터리·케이블을 먼저 확인해 주세요.')
+  }
 
   switch (kind!) {
     case 'on':
@@ -104,6 +131,13 @@ export function check(c: Check): Verdict {
       if (c.clipping && (c.to as number) > (c.now as number))
         return no('지금 소리가 찌그러지고 있어 더 올릴 수 없습니다.')
       return limit(c, 'gain')
+    case 'send':
+      return (
+        limit(c, 'send') ??
+        (c.source === 'proposal'
+          ? confirm('모니터로 가는 소리가 바뀝니다. 누가 듣는 모니터인지 확인해 주세요.')
+          : undefined)
+      )
     default:
       return limit(c, kind as keyof Limits)
   }

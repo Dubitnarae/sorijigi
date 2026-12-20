@@ -59,6 +59,23 @@ export const KINDS =
   '설교,사회,보컬,코러스,킥,스네어,탐,심벌,베이스,일렉 기타,어쿠스틱 기타,건반,악기,재생 음원,기타'.split(
     ',',
   )
+/** 믹서에 적힌 이름으로 종류를 짐작한다. 맞지 않으면 사람이 고친다 */
+const GUESS: [RegExp, string][] = [
+  [/설교|목사|pastor|sermon/i, '설교'],
+  [/사회|대표기도|mc\b/i, '사회'],
+  [/코러스|bgv|choir|성가/i, '코러스'],
+  [/보컬|인도|싱어|vo[cx]|leader|singer/i, '보컬'],
+  [/킥|kick|^bd/i, '킥'],
+  [/스네어|snare|^sn\b/i, '스네어'],
+  [/탐|\btom/i, '탐'],
+  [/오버|심벌|하이햇|over|^oh|hat|\bhh/i, '심벌'],
+  [/베이스|bass/i, '베이스'],
+  [/일렉|elec|e\.?g(tr)?\b/i, '일렉 기타'],
+  [/어쿠|통기타|aco|a\.?g(tr)?\b/i, '어쿠스틱 기타'],
+  [/건반|피아노|신디|key|piano|syn/i, '건반'],
+  [/pc|노트북|music|play|bgm/i, '재생 음원'],
+]
+export const guessKind = (name: string) => GUESS.find(([re]) => re.test(name))?.[1] ?? ''
 export const BUS_KINDS = '모니터,방송 송출,녹음,이펙트,스피커,기타'.split(',')
 /** 채널(ch/01)·버스(bus/01)에 사람이 적는 정보 */
 export type StripInfo = {
@@ -91,8 +108,84 @@ export type Api = {
   saveLimits: (limits: Limits) => void
   exportAll: () => string
   importAll: (json: string) => void
+  /** 키는 저장만 하고 다시 내주지 않는다. 빈 글이면 지운다 */
+  saveAiKey: (provider: Provider, key: string) => void
+  saveAi: (settings: AiSettings) => void
+  aiModels: (provider: Provider) => string[]
+  /** 연결 시험: 걸린 시간(초) */
+  testAi: (slot: AiSlot) => number
+  /** 질문. 답은 chat 메시지로 온다 */
+  ask: (text: string, precise: boolean) => void
+  stopAi: () => void
+  newChat: () => void
+  applyProposal: (
+    chatId: number,
+    option: number,
+    half: boolean,
+    confirmed?: boolean,
+  ) => ChangeResult
+  rejectProposal: (chatId: number) => void
+  /** 적용한 뒤 사람이 알려 준 결과 */
+  saveOutcome: (chatId: number, outcome: Outcome) => void
 }
-export type Shared = { strips: StripInfo[]; limits: Limits }
+
+export type Provider = 'claude' | 'gemini' | 'openai'
+export const PROVIDERS: Record<Provider, string> = {
+  claude: 'Claude (Anthropic)',
+  gemini: 'Gemini (Google)',
+  openai: 'ChatGPT (OpenAI)',
+}
+/** 요금은 100만 토큰마다 USD [보낸 글, 받은 글] */
+export type AiSlot = { provider: Provider; model: string; price: [number, number] }
+export type AiSettings = {
+  fast: AiSlot | null
+  precise: AiSlot | null
+  /** 한 달 한도 USD. 넘으면 AI 를 부르지 않는다 */
+  monthlyLimit: number
+  /** 채널 이름·메모·바꾼 사람을 AI 회사에 보내지 않는다 */
+  hideNames: boolean
+}
+
+export type Outcome = 'better' | 'same' | 'worse'
+export type ProposalOption = {
+  title: string
+  reason: string
+  effect: string
+  items: { address: string; from: Value; to: Value }[]
+  /** 적용할 때 한 번 더 확인하는 제안 */
+  caution: boolean
+  canHalve: boolean
+}
+/** expired: 카드가 뜬 뒤 같은 값이 다른 곳에서 바뀌어 다시 물어봐야 함 */
+export type Proposal = {
+  options: ProposalOption[]
+  status: 'open' | 'applied' | 'half' | 'rejected' | 'expired'
+  /** 고른 선택지, 누른 사람, 변경 이력 번호 */
+  chosen?: number
+  by?: string
+  log?: number
+  outcome?: Outcome
+}
+export type ChatItem = {
+  id: number
+  at: number
+  /** 질문한 사람. AI 와 안내에는 없다 */
+  who?: string
+  role: 'user' | 'ai' | 'note'
+  text: string
+  choices?: string[]
+  proposal?: Proposal
+  /** 다른 모델로 다시 물어볼 수 있을 때 */
+  retry?: { text: string; precise: boolean }
+}
+export type Chat = { items: ChatItem[]; busy: boolean; spent: number }
+export type Shared = {
+  strips: StripInfo[]
+  limits: Limits
+  ai: AiSettings
+  /** 키를 넣어 둔 회사 */
+  aiKeys: Provider[]
+}
 
 /** 서버 → 화면 */
 export type ServerMessage =
@@ -102,6 +195,7 @@ export type ServerMessage =
   | { t: 'meters'; meters: MeterFrame }
   | { t: 'alerts'; alerts: Alert[] }
   | { t: 'log'; entry: LogEntry }
+  | { t: 'chat'; chat: Chat }
   | { t: 'reply'; id: number; value?: unknown; error?: string }
 /** 화면 → 서버 */
 export type ClientMessage = { id: number; name: keyof Api; args: unknown[] }

@@ -1,0 +1,411 @@
+// AI 가 쓰는 도구. 읽기와 제안만 있고, 믹서 값을 바꾸는 도구는 만들지 않는다.
+// 입력은 AI 가 쓴 것이라 형식이 틀릴 수 있으므로 하나하나 확인한다.
+import { label, valueText } from '../../../../packages/shared/labels.ts'
+import {
+  guessKind,
+  headamp,
+  headampOf,
+  mutedBy,
+  two,
+  type Alert,
+  type Proposal,
+  type ProposalOption,
+  type StripInfo,
+  type Value,
+  type Values,
+  type Who,
+} from '../../../../packages/shared/mixer.ts'
+import type { ChangeEngine } from '../engine/engine.ts'
+import { canHalve, kindOf } from '../engine/rules.ts'
+import type { Analysis } from '../state/analysis.ts'
+import type { Call, ToolSpec } from './providers.ts'
+
+export type Context = {
+  connected: boolean
+  /** 이름을 채널 맵대로 바꾼 값(naming) */
+  values: Values
+  /** 믹서 값 그대로 */
+  real: Values
+  strips: StripInfo[]
+  analysis: Analysis
+  alerts: Alert[]
+  engine: ChangeEngine
+  who: Who
+  hideNames: boolean
+}
+/** 도구 결과. 카드나 되묻기가 만들어지면 그 질문은 여기서 끝난다 */
+export type Outcome =
+  | { text: string; error?: boolean }
+  | { proposal: Proposal }
+  | { question: string; choices: string[] }
+
+type Tool = ToolSpec & {
+  run: (input: Record<string, unknown>, c: Context) => Outcome | Promise<Outcome>
+}
+
+const STRIPS = [
+  ...Array.from({ length: 32 }, (_, i) => `ch/${two(i + 1)}`),
+  ...Array.from({ length: 16 }, (_, i) => `bus/${two(i + 1)}`),
+  ...Array.from({ length: 6 }, (_, i) => `mtx/${two(i + 1)}`),
+  ...Array.from({ length: 8 }, (_, i) => `dca/${i + 1}`),
+]
+const FOUND_MAX = 10
+
+/** 채널 맵의 이름을 믹서 이름 대신 넣는다. 이름을 숨기는 설정이면 모두 비운다 */
+export function naming(values: Values, strips: StripInfo[], hide: boolean): Values {
+  const out = { ...values }
+  for (const id of STRIPS) {
+    const own = strips.find((s) => s.id === id)?.name
+    if (hide) out[`/${id}/config/name`] = ''
+    else if (own) out[`/${id}/config/name`] = own
+  }
+  return out
+}
+
+export type Strip = {
+  id: string
+  name: string
+  kind: string
+  grp: string
+  place: string
+  memo: string
+  protected: boolean
+}
+/** 쓰는 채널·버스만. 종류는 사람이 적은 것이 없으면 믹서 이름으로 짐작한다 */
+export function usedStrips(real: Values, strips: StripInfo[], hide: boolean): Strip[] {
+  return STRIPS.flatMap((id) => {
+    const s = strips.find((x) => x.id === id)
+    const name = s?.name || String(real[`/${id}/config/name`] ?? '')
+    if (!name && !s) return []
+    return {
+      id,
+      name: hide ? '' : name,
+      kind: s?.kind || (id.startsWith('ch') ? guessKind(name) : ''),
+      grp: s?.grp ?? '',
+      place: hide ? '' : (s?.place ?? ''),
+      memo: hide ? '' : (s?.memo ?? ''),
+      protected: s?.protected ?? false,
+    }
+  })
+}
+
+const round = (v: Value) => (typeof v === 'number' ? +v.toFixed(1) : v)
+const meterId = (id: string) => id.replace('/0', '/')
+const level = (c: Context, id: string, seconds = 5) => {
+  const s = c.analysis.summary(meterId(id), seconds * 1000)
+  return (
+    s && {
+      peak_dBFS: Math.round(s.peak),
+      average_dBFS: Math.round(s.average),
+      clips: s.clips,
+      no_signal: s.noSignal,
+    }
+  )
+}
+const json = (v: unknown): Outcome => ({ text: JSON.stringify(v) })
+
+/** 질문마다 함께 보내는 지금 상태. 도구를 부르는 횟수를 줄인다 */
+export function overview(c: Context) {
+  const used = usedStrips(c.real, c.strips, c.hideNames)
+  return {
+    connected: c.connected,
+    service_mode: c.engine.service,
+    main: {
+      on: c.values['/main/st/mix/on'],
+      fader_dB: round(c.values['/main/st/mix/fader'] ?? 0),
+      ...level(c, 'main/1'),
+    },
+    alerts: c.alerts.map((a) => (a.ch ? `ch/${two(a.ch)}: ${a.text}` : a.text)),
+    muted_groups: [1, 2, 3, 4, 5, 6].filter((g) => c.values[`/config/mute/${g}`] === true),
+    strips: used.map((s) => {
+      const isDca = s.id.startsWith('dca')
+      const mix = isDca ? `/${s.id}` : `/${s.id}/mix`
+      const why = s.id.startsWith('ch')
+        ? mutedBy(c.values, Number(s.id.slice(3)))
+        : c.values[`${mix}/on`] === false
+          ? ['뮤트']
+          : []
+      const l = isDca ? undefined : level(c, s.id)
+      return [
+        s.id,
+        s.name,
+        `fader ${round(c.values[`${mix}/fader`] ?? 0)}`,
+        l && (l.no_signal ? '무신호' : `peak ${l.peak_dBFS} avg ${l.average_dBFS}`),
+        l?.clips && `찌그러짐 ${l.clips}회`,
+        why.length && `꺼짐(${why.join(', ')})`,
+      ]
+        .filter(Boolean)
+        .join(' | ')
+    }),
+  }
+}
+
+function settings(c: Context, id: string, sends: boolean) {
+  const out: Values = {}
+  for (const [address, v] of Object.entries(c.values)) {
+    if (!address.startsWith(`/${id}/`) || !kindOf(address)) continue
+    if (!sends && /\/mix\/\d\d\//.test(address)) continue
+    out[address] = round(v)
+  }
+  if (id.startsWith('ch')) {
+    const h = headampOf(c.values, Number(id.slice(3)))
+    if (h !== undefined) out[`${headamp(h)}/gain`] = round(c.values[`${headamp(h)}/gain`])
+  }
+  return out
+}
+const dcasOf = (c: Context, id: string) => {
+  const bits = Number(c.values[`/${id}/grp/dca`] ?? 0)
+  return [1, 2, 3, 4, 5, 6, 7, 8].filter((d) => (bits >> (d - 1)) & 1).map((d) => `dca/${d}`)
+}
+
+const text = (v: unknown, max = 300) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
+const record = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})
+const within = (v: unknown, lo: number, hi: number, usual: number) =>
+  typeof v === 'number' && v >= lo ? Math.min(v, hi) : usual
+/** 값은 회사마다 형식 지원이 달라 글자로 받는다: "-3.5", "true", "PEQ" */
+function toValue(v: unknown): Value | undefined {
+  if (typeof v === 'number' || typeof v === 'boolean') return v
+  const s = text(v)
+  if (s === 'true' || s === 'false') return s === 'true'
+  return s === '' ? undefined : Number.isNaN(Number(s)) ? s : Number(s)
+}
+
+const object = (properties: Record<string, unknown>, required: string[] = []) => ({
+  type: 'object',
+  properties,
+  required,
+})
+const str = (description: string) => ({ type: 'string', description })
+
+export const TOOLS: Tool[] = [
+  {
+    name: 'get_overview',
+    description:
+      '연결 상태, 예배 모드, 메인 레벨, 경고, 채널마다 페이더·레벨·꺼진 이유를 다시 읽는다.',
+    schema: object({}),
+    run: (_, c) => json(overview(c)),
+  },
+  {
+    name: 'get_channels',
+    description:
+      '채널·버스·매트릭스·DCA의 현재 설정을 주소와 값으로 읽는다. 제안하기 전에 주소와 지금 값을 여기서 확인한다. 이름·종류·그룹·번호(ch/03)로 찾는다.',
+    schema: object(
+      {
+        find: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '찾을 말 목록. 예: ["보컬", "ch/07", "드럼"]',
+        },
+        sends: { type: 'boolean', description: '모니터·효과 버스로 보내는 양도 읽을지' },
+      },
+      ['find'],
+    ),
+    run(input, c) {
+      const words = list(input.find)
+        .map((w) => text(w).toLowerCase())
+        .filter(Boolean)
+      if (!words.length) return { text: 'find 에 찾을 말을 넣어 주세요.', error: true }
+      const named = usedStrips(c.real, c.strips, c.hideNames)
+      const all = STRIPS.map(
+        (id) =>
+          named.find((s) => s.id === id) ?? {
+            id,
+            name: '',
+            kind: '',
+            grp: '',
+            place: '',
+            memo: '',
+            protected: false,
+          },
+      )
+      const found = all.filter((s) =>
+        words.some(
+          (w) => s.id === w || [s.name, s.kind, s.grp].some((t) => t.toLowerCase().includes(w)),
+        ),
+      )
+      return json({
+        found: found.slice(0, FOUND_MAX).map((s) => ({
+          ...s,
+          dca: dcasOf(c, s.id),
+          level: s.id.startsWith('dca') ? undefined : level(c, s.id),
+          settings: settings(c, s.id, input.sends === true),
+        })),
+        ...(found.length > FOUND_MAX && { more: found.slice(FOUND_MAX).map((s) => s.id) }),
+      })
+    },
+  },
+  {
+    name: 'get_meter_summary',
+    description: '최근 몇 초 동안의 피크·평균·찌그러진 횟수·무신호 여부를 읽는다.',
+    schema: object(
+      {
+        ids: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'ch/01, bus/03, mtx/01, main/1(왼쪽), main/2(오른쪽)',
+        },
+        seconds: { type: 'number', description: '1–30, 안 적으면 5' },
+      },
+      ['ids'],
+    ),
+    run: (input, c) =>
+      json(
+        Object.fromEntries(
+          list(input.ids)
+            .map((id) => text(id))
+            .map((id) => [id, level(c, id, within(input.seconds, 1, 30, 5)) ?? '미터 값 없음']),
+        ),
+      ),
+  },
+  {
+    name: 'get_spectrum_summary',
+    description: '믹서의 주파수 분석(RTA, 보통 메인 출력)을 대역마다 평균 dB로 읽는다.',
+    schema: object({}),
+    run: (_, c) => json(c.analysis.spectrum() ?? '분석 값 없음'),
+  },
+  {
+    name: 'get_recent_changes',
+    description: '이 프로그램에서 최근에 바꾼 내용을 읽는다.',
+    schema: object({ count: { type: 'number', description: '1–20, 안 적으면 10' } }),
+    run: (input, c) =>
+      json(
+        c.engine.history(within(input.count, 1, 20, 10)).map((e) => ({
+          minutes_ago: Math.round((Date.now() - e.at) / 60_000),
+          ...(!c.hideNames && { who: e.who }),
+          by: { manual: '직접 조작', proposal: '제안 적용', restore: '되돌리기' }[e.source],
+          undone: e.undone,
+          changes: e.items
+            .slice(0, 8)
+            .map(
+              (i) =>
+                `${label(c.values, i.address)} (${i.address}): ${valueText(i.address, i.before)} → ${valueText(i.address, i.after)}`,
+            ),
+        })),
+      ),
+  },
+  {
+    name: 'get_feedback_alerts',
+    description: '삐 소리(하울링)가 의심되는 주파수와 이어진 시간을 읽는다.',
+    schema: object({}),
+    run: (_, c) => json(c.analysis.feedback()),
+  },
+  {
+    name: 'ask_user_choice',
+    description:
+      '말만으로 알 수 없을 때 버튼으로 되묻는다. 부르면 이번 답은 여기서 끝나고, 사용자가 고른 글이 다음 질문으로 온다.',
+    schema: object(
+      {
+        question: str('짧고 쉬운 질문'),
+        choices: { type: 'array', items: { type: 'string' }, description: '버튼 글 2–4개' },
+      },
+      ['question', 'choices'],
+    ),
+    run(input) {
+      const question = text(input.question)
+      const choices = list(input.choices)
+        .map((x) => text(x, 40))
+        .filter(Boolean)
+      if (!question || choices.length < 2 || choices.length > 4)
+        return { text: '질문과 버튼 2–4개를 넣어 주세요.', error: true }
+      return { question, choices }
+    },
+  },
+  {
+    name: 'propose_changes',
+    description:
+      '제안 카드를 만든다. 믹서는 바뀌지 않고 사용자가 버튼을 눌러야 적용된다. 부르면 이번 답은 여기서 끝난다. 안전 규칙에 걸리면 이유가 돌아오니 고쳐서 다시 부른다.',
+    schema: object(
+      {
+        options: {
+          type: 'array',
+          description: '서로 다른 해결 방법 1–3개. 확실하면 하나만',
+          items: object(
+            {
+              title: str('쉬운 말 제목. 예: 보컬 2번이 묻혀요 → 2 dB 올리기'),
+              reason: str('왜 이렇게 하는지 한두 문장'),
+              effect: str('적용하면 어떻게 들릴지 한 문장'),
+              changes: {
+                type: 'array',
+                description: '바꿀 항목 1–4개',
+                items: object(
+                  {
+                    address: str('get_channels 가 알려 준 주소'),
+                    value: str('바꾼 뒤의 값(더할 양이 아님). 예: "-3.5", "true", "PEQ"'),
+                  },
+                  ['address', 'value'],
+                ),
+              },
+            },
+            ['title', 'reason', 'effect', 'changes'],
+          ),
+        },
+      },
+      ['options'],
+    ),
+    async run(input, c) {
+      const raw = list(input.options).map(record)
+      if (raw.length < 1 || raw.length > 3)
+        return { text: 'options 는 1–3개여야 합니다.', error: true }
+      const options: ProposalOption[] = []
+      const wrong: string[] = []
+      for (const [i, o] of raw.entries()) {
+        const title = text(o.title, 120)
+        const reason = text(o.reason)
+        const effect = text(o.effect)
+        const items = list(o.changes)
+          .map(record)
+          .map((x) => ({ address: text(x.address), value: toValue(x.value) as Value }))
+        if (!title || !reason || !effect || !items.length) {
+          wrong.push(`${i + 1}번: title, reason, effect, changes 를 모두 채워 주세요.`)
+          continue
+        }
+        const r = await c.engine.review({ who: c.who, source: 'proposal', items })
+        if (!r.ok) wrong.push(`${i + 1}번: ${r.rule ?? r.text}`)
+        else if (!r.items.length) wrong.push(`${i + 1}번: 이미 그 값이라 바뀌는 것이 없습니다.`)
+        else
+          options.push({
+            title,
+            reason,
+            effect,
+            items: r.items.map((x) => ({ address: x.address, from: x.before, to: x.after })),
+            caution: r.question !== '',
+            canHalve: r.items.some((x) => canHalve(x.address)),
+          })
+      }
+      return wrong.length
+        ? { text: wrong.join('\n'), error: true }
+        : { proposal: { options, status: 'open' } }
+    },
+  },
+]
+
+export async function runTool(call: Call, c: Context): Promise<Outcome> {
+  const tool = TOOLS.find((t) => t.name === call.name)
+  if (!tool) return { text: '없는 도구입니다.', error: true }
+  if (!call.input || typeof call.input !== 'object')
+    return { text: '입력이 올바른 JSON 객체가 아닙니다.', error: true }
+  return tool.run(call.input as Record<string, unknown>, c)
+}
+
+/** 대화 기록에 남길 제안 한 줄 */
+export function proposalText(p: Proposal): string {
+  const status = {
+    open: '아직 고르지 않음',
+    applied: '적용함',
+    half: '절반만 적용함',
+    rejected: '거절함',
+    expired: '만료됨',
+  }[p.status]
+  const result =
+    p.outcome &&
+    { better: ', 좋아졌다고 함', same: ', 그대로라고 함', worse: ', 더 나빠졌다고 함' }[p.outcome]
+  return p.options
+    .map((o, i) => {
+      const what = o.items.map((x) => `${x.address} ${round(x.from)} → ${round(x.to)}`).join(', ')
+      const mark =
+        p.chosen === undefined || p.chosen === i ? `${status}${result ?? ''}` : '고르지 않음'
+      return `[제안 카드: ${o.title} (${what}) — ${mark}]`
+    })
+    .join('\n')
+}

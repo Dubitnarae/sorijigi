@@ -20,6 +20,11 @@ export function openDb(path: string) {
       id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, grp TEXT NOT NULL,
       place TEXT NOT NULL, protected INTEGER NOT NULL, memo TEXT NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS chat (id INTEGER PRIMARY KEY, data TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS ai_usage (
+      id INTEGER PRIMARY KEY, at INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
+      input INTEGER NOT NULL, output INTEGER NOT NULL, cost REAL NOT NULL
+    ) STRICT;
   `)
   const get = sql.prepare('SELECT value FROM settings WHERE key = ?')
   const put = sql.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')

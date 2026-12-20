@@ -23,6 +23,7 @@ const RAMP_DB = 3
 const RAMP_STEPS = 20
 const RAMP_STEP_MS = 25
 const AUTO_SNAPSHOTS = 50
+const PROPOSAL_ITEMS = 4
 
 export type Request = {
   who: Who
@@ -41,11 +42,18 @@ type Deps = {
   limits: () => Limits
   isProtected: (address: string) => boolean
   isClipping: (address: string) => boolean
+  /** 메인 출력이 이미 큰지, 이 채널에 들어오는 소리가 없는지(AI 제안에만 쓴다) */
+  isHot: () => boolean
+  isSilent: (address: string) => boolean
   onLog: (e: LogEntry) => void
 }
 type Item = LogEntry['items'][number]
+/** 검사를 통과한 변경. question 이 있으면 사람에게 한 번 더 묻는다 */
+type Checked = { ok: true; client: X32Client; items: Item[]; question: string }
+/** rule 은 AI 에게 돌려줄 이유(이름 대신 주소로 적는다) */
+type Refusal = ChangeResult & { ok: false; rule?: string }
 
-const refuse = (text: string, need: 'no' | 'confirm' = 'no'): ChangeResult => ({
+const refuse = (text: string, need: 'no' | 'confirm' = 'no'): Refusal => ({
   ok: false,
   need,
   text,
@@ -73,7 +81,12 @@ export class ChangeEngine {
     return run
   }
 
-  async #apply(req: Request): Promise<ChangeResult> {
+  /** 바꾸지 않고 안전 규칙만 본다. AI 제안을 카드로 띄우기 전에 쓴다 */
+  review(req: Request): Promise<Checked | Refusal> {
+    return this.#check(req).catch((e: Error) => refuse(`확인하지 못했습니다. ${e.message}`))
+  }
+
+  async #check(req: Request): Promise<Checked | Refusal> {
     const client = this.#deps.client()
     if (client?.status.phase !== 'ready') return refuse('믹서와 연결된 뒤에 바꿀 수 있습니다.')
     const values: Values = Object.fromEntries(client.values)
@@ -87,6 +100,8 @@ export class ChangeEngine {
     }
     if (new Set(wanted.map((w) => w.address)).size !== wanted.length)
       return refuse('같은 항목이 두 번 들어 있습니다.')
+    if (req.source === 'proposal' && wanted.length > PROPOSAL_ITEMS)
+      return refuse(`한 제안에서는 ${PROPOSAL_ITEMS}개까지만 바꿀 수 있습니다.`)
 
     // 화면에 보이는 값이 아니라 믹서의 지금 값을 기준으로 한다
     const now = await readAll(
@@ -97,17 +112,30 @@ export class ChangeEngine {
     for (const { address, to } of wanted) {
       const current = now.get(address)!
       const expected = req.expected?.get(address)
-      if (expected !== undefined && !same(address, expected, current))
+      const moved = expected !== undefined && !same(address, expected, current)
+      if (moved && req.source === 'proposal')
+        return refuse(`${label(values, address)} 값이 그사이 바뀌었습니다. 다시 물어봐 주세요.`)
+      if (moved)
         question ||= `${label(values, address)} 값이 그사이 다른 곳에서 바뀌었습니다. 덮어쓸까요?`
       const v = this.verdict(req, address, to, current)
-      if (v?.need === 'no') return refuse(`${label(values, address)}: ${v.text}`)
+      if (v?.need === 'no')
+        return {
+          ...refuse(`${label(values, address)}: ${v.text}`),
+          rule: `${address}: ${v.text}`,
+        }
       if (v) question ||= `${label(values, address)}: ${v.text}`
     }
-    if (question && !req.confirmed) return refuse(question, 'confirm')
-
     const items = wanted
       .map(({ address, to }) => ({ address, before: now.get(address)!, after: to }))
       .filter((i) => !same(i.address, i.before, i.after))
+    return { ok: true, client, items, question }
+  }
+
+  async #apply(req: Request): Promise<ChangeResult> {
+    const checked = await this.#check(req)
+    if (!checked.ok) return refuse(checked.text, checked.need)
+    const { client, items, question } = checked
+    if (question && !req.confirmed) return refuse(question, 'confirm')
     if (!items.length) {
       if (req.undoes) this.#markUndone(req.undoes)
       return { ok: true, entry: null }
@@ -139,6 +167,8 @@ export class ChangeEngine {
       limits: this.#deps.limits(),
       isProtected: this.#deps.isProtected(address),
       clipping: this.#deps.isClipping(address),
+      hot: req.source === 'proposal' && this.#deps.isHot(),
+      silent: req.source === 'proposal' && this.#deps.isSilent(address),
     })
   }
 
@@ -299,7 +329,7 @@ async function write(client: X32Client, items: Item[]): Promise<boolean> {
 }
 
 /** /node 로 읽은 값은 0.1 단위 글자라 같은 값도 조금 달라 보인다. 화면에서 같아 보이면 같다고 본다 */
-function looksSame(address: string, a: Value, b: Value) {
+export function looksSame(address: string, a: Value, b: Value) {
   if (typeof a !== 'number') return a === b
   const { format, parse } = LEAVES.get(address)!
   const [x, y] = [a, b].map((v) => parse(format(v)) as number)

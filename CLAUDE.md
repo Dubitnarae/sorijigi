@@ -23,3 +23,4 @@
 - npm run dev: 앱 실행
 - npm run sim: 가상 믹서 실행
 - npm test: 전체 테스트
+- npm run eval -- claude 모델이름: AI 평가 30문장(환경 변수 SORIJIGI_AI_KEY, 실제 요금이 나감)

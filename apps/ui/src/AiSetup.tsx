@@ -1,0 +1,237 @@
+import { useState } from 'react'
+import {
+  PROVIDERS,
+  type AiSettings,
+  type AiSlot,
+  type Provider,
+} from '../../../packages/shared/mixer.ts'
+import { api, toast, tryCall, useStore } from './store.ts'
+
+const ALL = Object.keys(PROVIDERS) as Provider[]
+const KEY_PAGE: Record<Provider, string> = {
+  claude: 'https://platform.claude.com/settings/keys',
+  gemini: 'https://aistudio.google.com/apikey',
+  openai: 'https://platform.openai.com/api-keys',
+}
+/** 2026-11 기준 100만 토큰마다 USD. 여기 없는 모델은 비싸게 잡아 두고 사람이 고친다 */
+const PRICES: Record<string, [number, number]> = {
+  'claude-fable-5-2': [8, 40],
+  'claude-opus-5-5': [4, 20],
+  'claude-sonnet-5-5': [2, 10],
+  'claude-haiku-5-5': [0.1, 0.5],
+}
+const UNKNOWN: [number, number] = [15, 75]
+
+function Key({ provider }: { provider: Provider }) {
+  const saved = useStore((s) => s.shared.aiKeys.includes(provider))
+  const [key, setKey] = useState('')
+  const save = async (value: string) => {
+    await api.saveAiKey(provider, value).then(
+      () => {
+        setKey('')
+        toast(value ? '키를 저장했습니다.' : '키를 지웠습니다.')
+      },
+      (e: Error) => toast(e.message),
+    )
+  }
+  return (
+    <form
+      className="inline"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void save(key)
+      }}
+    >
+      <label>
+        <span>
+          {PROVIDERS[provider]} {saved ? '· 저장됨' : ''}{' '}
+          <a href={KEY_PAGE[provider]} target="_blank" rel="noreferrer">
+            키 만들기
+          </a>
+        </span>
+        <input
+          type="password"
+          autoComplete="off"
+          value={key}
+          placeholder={saved ? '바꾸려면 새 키를 붙여 넣으세요' : 'API 키 붙여 넣기'}
+          onChange={(e) => setKey(e.target.value)}
+        />
+      </label>
+      <button disabled={!key.trim()}>저장</button>
+      {saved && (
+        <button type="button" onClick={() => save('')}>
+          지우기
+        </button>
+      )}
+    </form>
+  )
+}
+
+function Slot(p: { name: string; slot: AiSlot | null; onChange: (s: AiSlot | null) => void }) {
+  const keys = useStore((s) => s.shared.aiKeys)
+  const [models, setModels] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  const { slot, onChange } = p
+  const run = async (job: () => Promise<void>) => {
+    setBusy(true)
+    await job()
+    setBusy(false)
+  }
+  const load = (provider: Provider) =>
+    run(async () => setModels((await tryCall(api.aiModels(provider))) ?? []))
+  return (
+    <fieldset>
+      <legend>{p.name}</legend>
+      <div className="banks">
+        <select
+          value={slot?.provider ?? ''}
+          aria-label={`${p.name} 회사`}
+          onChange={(e) => {
+            const provider = e.target.value as Provider | ''
+            setModels([])
+            onChange(provider ? { provider, model: '', price: UNKNOWN } : null)
+            if (provider) void load(provider)
+          }}
+        >
+          <option value="">쓰지 않음</option>
+          {ALL.map((k) => (
+            <option key={k} value={k} disabled={!keys.includes(k) && slot?.provider !== k}>
+              {PROVIDERS[k]}
+              {!keys.includes(k) && ' (키 없음)'}
+            </option>
+          ))}
+        </select>
+        {slot && (
+          <>
+            <select
+              value=""
+              disabled={busy || !models.length}
+              aria-label={`${p.name} 모델 목록`}
+              onChange={(e) =>
+                onChange({
+                  ...slot,
+                  model: e.target.value,
+                  price: PRICES[e.target.value] ?? UNKNOWN,
+                })
+              }
+            >
+              <option value="">{models.length ? '목록에서 고르기' : '목록 없음'}</option>
+              {models.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+            <button type="button" disabled={busy} onClick={() => load(slot.provider)}>
+              모델 목록 받기
+            </button>
+          </>
+        )}
+      </div>
+      {slot && (
+        <div className="banks">
+          <label>
+            모델{' '}
+            <input
+              value={slot.model}
+              placeholder="모델 이름"
+              onChange={(e) => onChange({ ...slot, model: e.target.value })}
+            />
+          </label>
+          {(['보낸 글', '받은 글'] as const).map((what, i) => (
+            <label key={what}>
+              {what} 요금{' '}
+              <input
+                type="number"
+                min={0}
+                step="any"
+                value={Number.isNaN(slot.price[i]) ? '' : slot.price[i]}
+                onChange={(e) => {
+                  const price: [number, number] = [...slot.price]
+                  price[i] = e.target.valueAsNumber
+                  onChange({ ...slot, price })
+                }}
+              />
+            </label>
+          ))}
+          <button
+            type="button"
+            disabled={busy || !slot.model.trim()}
+            onClick={() =>
+              run(async () => {
+                const seconds = await tryCall(api.testAi(slot))
+                if (seconds !== undefined) toast(`연결됐습니다(${seconds}초).`)
+              })
+            }
+          >
+            {busy ? '확인하는 중…' : '연결 시험'}
+          </button>
+        </div>
+      )}
+    </fieldset>
+  )
+}
+
+export function AiSetup() {
+  const saved = useStore((s) => s.shared.ai)
+  const [draft, setDraft] = useState<AiSettings | null>(null)
+  const ai = draft ?? saved
+  const set = (patch: Partial<AiSettings>) => setDraft({ ...ai, ...patch })
+  return (
+    <section className="card ai-setup">
+      <h3>AI 도우미</h3>
+      <p className="dim">
+        키는 이 컴퓨터에만 잠가서 저장하고 다시 보여 주지 않습니다. AI 회사에는 질문과 채널
+        이름·설정값·레벨 숫자만 보내고 소리는 보내지 않습니다.
+      </p>
+      {ALL.map((p) => (
+        <Key key={p} provider={p} />
+      ))}
+      <Slot name="빠른 모델(평소·예배)" slot={ai.fast} onChange={(fast) => set({ fast })} />
+      <Slot
+        name="꼼꼼한 모델(리허설·점검)"
+        slot={ai.precise}
+        onChange={(precise) => set({ precise })}
+      />
+      <p className="dim">
+        요금은 100만 토큰마다 달러입니다. 모르는 모델은 비싸게 잡아 두니 회사 요금표를 보고 고쳐
+        주세요. 화면의 사용액은 이 값으로 어림한 것입니다.
+      </p>
+      <p>
+        <label>
+          한 달 한도(달러){' '}
+          <input
+            type="number"
+            min={0}
+            step="any"
+            value={Number.isNaN(ai.monthlyLimit) ? '' : ai.monthlyLimit}
+            onChange={(e) => set({ monthlyLimit: e.target.valueAsNumber })}
+          />
+        </label>
+      </p>
+      <p>
+        <label>
+          <input
+            type="checkbox"
+            checked={ai.hideNames}
+            onChange={(e) => set({ hideNames: e.target.checked })}
+          />{' '}
+          채널 이름·메모·바꾼 사람은 AI 회사에 보내지 않기(질문에 직접 쓴 이름은 보내집니다)
+        </label>
+      </p>
+      <button
+        className="primary"
+        disabled={!draft}
+        onClick={() =>
+          api.saveAi(ai).then(
+            () => {
+              setDraft(null)
+              toast('저장했습니다.')
+            },
+            (e: Error) => toast(e.message),
+          )
+        }
+      >
+        저장
+      </button>
+    </section>
+  )
+}

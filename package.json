@@ -14,6 +14,7 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "sim": "node tools/x32-sim/main.ts",
+    "eval": "node tools/ai-eval/main.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "oxlint",
@@ -21,6 +22,9 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
+    "@google/genai": "^3.12.0",
+    "openai": "^7.80.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "ws": "^8.23.4"

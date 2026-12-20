@@ -1,0 +1,326 @@
+import { once } from 'node:events'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { WebSocket } from 'ws'
+import type {
+  AiSettings,
+  Chat,
+  ChatItem,
+  Provider,
+  ServerMessage,
+  Shared,
+} from '../packages/shared/mixer.ts'
+import { TOOLS } from '../apps/desktop/src/ai/tools.ts'
+import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
+import { startServer } from '../apps/desktop/src/server/server.ts'
+import { startSim, type Sim } from '../tools/x32-sim/sim.ts'
+import { startFakeAi, type Say } from './fake-ai.ts'
+
+const VOCAL = '/ch/04/mix/fader'
+const card = (changes: unknown, more: object[] = []): Say => ({
+  text: '보컬이 반주보다 작습니다.',
+  calls: [
+    {
+      name: 'propose_changes',
+      input: {
+        options: [
+          { title: '보컬 1번 올리기', reason: '작아서', effect: '또렷해집니다', changes },
+          ...more,
+        ],
+      },
+    },
+  ],
+})
+const up2 = [{ address: VOCAL, value: '2' }]
+
+let sim: Sim
+let db: Db
+let ai: Awaited<ReturnType<typeof startFakeAi>>
+let server: Awaited<ReturnType<typeof startServer>>
+let brain: (turn: number, seen: any) => Say
+let chat: Chat
+let shared: Shared
+let call: (name: string, ...args: unknown[]) => Promise<{ value?: any; error?: string }>
+let ready = false
+
+const boot = async () => {
+  server = await startServer({
+    db,
+    uiDir: '.',
+    port: 0,
+    mixerPort: sim.port,
+    find: async () => [],
+    secret: {
+      seal: (t) => [...t].toReversed().join(''),
+      open: (t) => [...t].toReversed().join(''),
+    },
+    aiURL: ai.url,
+  })
+  const ws = new WebSocket(server.url.replace('http', 'ws'), { origin: server.url })
+  const waiting = new Map<number, (m: { value?: unknown; error?: string }) => void>()
+  let id = 0
+  ready = false
+  ws.on('message', (raw) => {
+    const m: ServerMessage = JSON.parse(String(raw))
+    if (m.t === 'chat') chat = m.chat
+    if (m.t === 'shared') shared = m.shared
+    if ((m.t === 'state' || m.t === 'delta') && m.status) ready = m.status.phase === 'ready'
+    if (m.t === 'reply') waiting.get(m.id)?.(m)
+  })
+  await once(ws, 'open')
+  call = (name, ...args) =>
+    new Promise((done) => {
+      waiting.set(++id, done)
+      ws.send(JSON.stringify({ id, name, args }))
+    })
+  await vi.waitFor(() => expect(ready).toBe(true), { timeout: 4000 })
+}
+const settings = (provider: Provider): AiSettings => ({
+  fast: { provider, model: `${provider}-x`, price: [10, 50] },
+  precise: null,
+  monthlyLimit: 10,
+  hideNames: false,
+})
+const use = async (provider: Provider = 'claude', patch: Partial<AiSettings> = {}) => {
+  expect((await call('saveAiKey', provider, 'sk-test')).error).toBeUndefined()
+  expect((await call('saveAi', { ...settings(provider), ...patch })).error).toBeUndefined()
+}
+/** 묻고 답이 끝날 때까지 기다린 뒤 마지막 글 */
+const ask = async (text = '보컬이 묻혀요'): Promise<ChatItem> => {
+  const before = chat.items.at(-1)?.id ?? 0
+  const r = await call('ask', text, false)
+  if (r.error) throw new Error(r.error)
+  await vi.waitFor(
+    () => {
+      expect(chat.busy).toBe(false)
+      expect(chat.items.at(-1)!.id).toBeGreaterThan(before + 1)
+    },
+    { timeout: 4000 },
+  )
+  return chat.items.at(-1)!
+}
+const last = () => chat.items.at(-1)!
+
+beforeEach(async () => {
+  sim = await startSim(0)
+  db = openDb(':memory:')
+  db.setSetting('mixerIp', '127.0.0.1')
+  brain = () => card(up2)
+  ai = await startFakeAi((turn, seen) => brain(turn, seen))
+  await boot()
+})
+afterEach(() => {
+  server.close()
+  ai.close()
+  sim.close()
+  db.close()
+})
+
+const all: Provider[] = ['claude', 'openai', 'gemini']
+test.each(all)(
+  '%s: 도구로 살펴보고 카드를 만들며, 누르기 전에는 믹서에 아무것도 쓰지 않는다',
+  async (provider) => {
+    brain = (turn) =>
+      turn === 1
+        ? {
+            calls: [
+              { name: 'get_channels', input: { find: ['보컬'] } },
+              { name: 'get_spectrum_summary', input: {} },
+            ],
+          }
+        : card(up2)
+    await use(provider)
+    const item = await ask()
+    expect(item.proposal).toMatchObject({ status: 'open' })
+    expect(item.proposal!.options[0]).toMatchObject({ caution: false, canHalve: true })
+    expect(ai.requests[0].key).toContain('sk-test')
+    expect(ai.requests[1].results).toHaveLength(2)
+    expect(ai.requests[1].results[0]).toContain(VOCAL)
+    expect(sim.writes).toEqual([])
+
+    expect((await call('applyProposal', item.id, 0, false)).value.ok).toBe(true)
+    expect(sim.get(VOCAL)).toBeCloseTo(2, 1)
+    expect(new Set(sim.writes)).toEqual(new Set([VOCAL]))
+    expect(last().proposal).toMatchObject({ status: 'applied', chosen: 0, by: '방송실 PC' })
+    // 같은 카드를 다시 누르면 막힌다
+    expect((await call('applyProposal', item.id, 0, false)).error).toContain('이미')
+    expect((await call('history')).value[0]).toMatchObject({ source: 'proposal' })
+    // 요금: 두 번 불러 (1000 × 10 + 100 × 50) / 100만 씩
+    expect(chat.spent).toBeCloseTo(0.03, 5)
+  },
+)
+
+test.each(all)('%s: 모델 목록·연결 시험·거절·오류', async (provider) => {
+  await use(provider)
+  expect((await call('aiModels', provider)).value).toEqual([
+    { claude: 'claude-x', openai: 'gpt-x', gemini: 'gemini-x' }[provider],
+  ])
+  brain = () => ({ text: '됩니다' })
+  expect((await call('testAi', settings(provider).fast)).value).toBeGreaterThanOrEqual(0)
+  brain = () => ({ refuse: true })
+  expect(await ask()).toMatchObject({ role: 'note', text: expect.stringContaining('답하지 않았') })
+  brain = () => ({ status: 401 })
+  expect((await ask()).text).toContain('API 키가 맞지')
+  expect((await call('testAi', settings(provider).fast)).error).toContain('API 키가 맞지')
+})
+
+test('키는 잠가서 저장하고 화면과 내보내기에 내주지 않는다', async () => {
+  await use()
+  expect(db.getSetting('aiKey.claude')).toBe('tset-ks')
+  expect(shared.aiKeys).toEqual(['claude'])
+  expect(JSON.stringify(shared) + (await call('exportAll')).value).not.toMatch(/sk-test|tset-ks/)
+  expect((await call('saveAiKey', 'claude', '한글 키')).error).toBeTruthy()
+  await call('saveAiKey', 'claude', '')
+  expect(shared.aiKeys).toEqual([])
+  expect((await ask()).text).toContain('API 키를 넣어')
+})
+
+test('절반만 적용하고, 되돌린 결과를 알려 주면 다음 질문에 들어간다', async () => {
+  await use()
+  const { id } = await ask()
+  await call('applyProposal', id, 0, true)
+  expect(sim.get(VOCAL)).toBeCloseTo(1, 1)
+  const { log } = last().proposal!
+  expect((await call('undo', log)).value.ok).toBe(true)
+  expect(sim.get(VOCAL)).toBeCloseTo(0, 1)
+  await call('saveOutcome', id, 'same')
+  brain = () => ({ text: '다른 방법을 볼게요.' })
+  await ask('그대로예요')
+  const sent = JSON.stringify(ai.requests.at(-1)!.body.messages)
+  expect(sent).toContain('절반만 적용함, 그대로라고 함')
+})
+
+test('안전 규칙에 걸리면 이유를 AI에게 돌려주고, 고친 카드만 띄운다', async () => {
+  const bad: [unknown, string][] = [
+    [[{ address: VOCAL, value: '9' }], '6 dB'],
+    [[{ address: '/main/st/mix/fader', value: '-2' }], 'AI 제안'],
+    [[{ address: '/headamp/000/phantom', value: 'false' }], 'AI 제안'],
+    [[{ address: '/config/routing/IN/1-8', value: 'A1-8' }], '바꿀 수 없는'],
+    [[{ address: '/ch/20/mix/fader', value: '2' }], '들어오는 소리가 없는'],
+    [[1, 2, 3, 4, 5].map((n) => ({ address: `/ch/0${n}/mix/fader`, value: '-1' })), '4개'],
+    [[{ address: VOCAL, value: '0' }], '이미 그 값'],
+    ['엉뚱한 글', 'changes'],
+  ]
+  brain = (turn) => (turn <= bad.length ? card(bad[turn - 1][0]) : card(up2))
+  await use()
+  // 무신호는 미터가 있어야 안다
+  await new Promise((r) => setTimeout(r, 300))
+  // 한 질문에 8번까지만 오가므로 두 번에 나눠 묻는다
+  expect((await ask()).text).toContain('정리하지 못했')
+  const item = await ask()
+  expect(item.proposal!.options[0].items[0]).toMatchObject({
+    address: VOCAL,
+    to: expect.closeTo(2, 1),
+  })
+  const replies = ai.requests.flatMap((r) => r.results)
+  bad.slice(0, 7).forEach(([, why], i) => expect(replies[i], why).toContain(why))
+  expect(sim.writes).toEqual([])
+})
+
+test('카드가 뜬 뒤 같은 값이 바뀌면 만료되고, 다른 값이 바뀌면 그대로다', async () => {
+  await use()
+  const { id } = await ask()
+  sim.set('/ch/05/mix/fader', -5)
+  await new Promise((r) => setTimeout(r, 100))
+  expect(last().proposal!.status).toBe('open')
+  sim.set(VOCAL, -5)
+  await vi.waitFor(() => expect(last().proposal!.status).toBe('expired'))
+  expect((await call('applyProposal', id, 0, false)).error).toContain('그사이')
+  expect(sim.writes).toEqual([])
+})
+
+test('주의 제안은 한 번 더 묻고, 거절하면 적용할 수 없다', async () => {
+  brain = () => card([{ address: '/ch/04/mix/03/level', value: '-88' }])
+  sim.set('/ch/04/mix/03/level', -90)
+  await use()
+  const { id, proposal } = await ask()
+  expect(proposal!.options[0].caution).toBe(true)
+  expect((await call('applyProposal', id, 0, false)).value).toMatchObject({ need: 'confirm' })
+  expect(last().proposal!.status).toBe('open')
+  expect(sim.writes).toEqual([])
+  await call('rejectProposal', id)
+  expect(last().proposal!.status).toBe('rejected')
+  expect((await call('applyProposal', id, 0, false, true)).error).toBeTruthy()
+  expect(sim.writes).toEqual([])
+})
+
+test('되묻기 버튼, 그리고 앱을 다시 켜면 대화는 남고 열린 카드는 만료된다', async () => {
+  brain = () => ({
+    calls: [{ name: 'ask_user_choice', input: { question: '어디서요?', choices: ['앞', '뒤'] } }],
+  })
+  await use()
+  expect(await ask()).toMatchObject({ text: '어디서요?', choices: ['앞', '뒤'] })
+  brain = () => card(up2)
+  const { id } = await ask('뒤')
+  server.close()
+  await boot()
+  expect(chat.items).toHaveLength(4)
+  expect(last().proposal!.status).toBe('expired')
+  await call('newChat')
+  expect(chat.items).toEqual([])
+  // 지운 대화의 번호를 다시 쓰지 않는다
+  expect((await ask()).id).toBeGreaterThan(id)
+})
+
+test('월 한도를 넘으면 부르지 않고, 실패하면 다른 모델을 권한다', async () => {
+  const other = {
+    provider: 'gemini' as const,
+    model: 'gemini-x',
+    price: [1, 1] as [number, number],
+  }
+  await use('claude', { precise: other })
+  brain = () => ({ status: 400 })
+  expect((await ask('묻혀요')).retry).toEqual({ text: '묻혀요', precise: true })
+  await call('saveAi', { ...settings('claude'), monthlyLimit: 0 })
+  const before = ai.requests.length
+  expect((await ask()).text).toContain('한도')
+  expect(ai.requests.length).toBe(before)
+})
+
+test('한 번에 하나만 묻고, 멈출 수 있다', async () => {
+  brain = () => ({ hang: true })
+  await use()
+  await call('ask', '하나', false)
+  expect((await call('ask', '둘', false)).error).toContain('답하는 중')
+  expect((await call('newChat')).error).toBeTruthy()
+  await vi.waitFor(() => expect(ai.requests).toHaveLength(1))
+  await call('stopAi')
+  await vi.waitFor(() => expect(chat.busy).toBe(false))
+  expect(last().text).toContain('멈췄')
+  expect((await call('ask', '', false)).error).toBeTruthy()
+})
+
+test('이름 숨기기를 켜면 믹서·채널 맵 이름과 바꾼 사람이 나가지 않는다', async () => {
+  const strip = { id: 'ch/04', kind: '보컬', grp: '싱어', place: '철수자리', protected: false }
+  await call('saveStrip', { ...strip, name: '김철수', memo: '영희메모' })
+  await call('change', [{ address: VOCAL, value: 1 }])
+  const tools = [
+    { name: 'get_channels', input: { find: ['ch/04', '보컬'] } },
+    { name: 'get_recent_changes', input: {} },
+    ...card([{ address: VOCAL, value: '30' }]).calls!,
+  ]
+  brain = (turn) => (turn % 2 ? { calls: tools } : { text: '네' })
+  await use()
+  await ask('소리가 작아요')
+  const before = JSON.stringify(ai.requests.map((r) => r.body))
+  for (const name of ['김철수', '철수자리', '영희메모', '방송실 PC', '스네어'])
+    expect(before).toContain(name)
+
+  await call('newChat')
+  ai.requests.length = 0
+  await call('saveAi', { ...settings('claude'), hideNames: true })
+  await ask('소리가 작아요')
+  const after = JSON.stringify(
+    ai.requests.map((r) => [r.body.system.split('## 증상 사전')[0], r.body.messages]),
+  )
+  for (const name of ['김철수', '철수자리', '영희메모', '방송실 PC'])
+    expect(after).not.toContain(name)
+  expect(after).toContain('싱어')
+  expect(ai.requests[1].results[2]).toContain('6 dB')
+})
+
+test('AI 도구에는 읽기와 제안만 있다', () => {
+  expect(TOOLS.map((t) => t.name).filter((n) => !n.startsWith('get_'))).toEqual([
+    'ask_user_choice',
+    'propose_changes',
+  ])
+})
