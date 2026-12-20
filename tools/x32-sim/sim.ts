@@ -1,7 +1,7 @@
 // 가상 믹서: 실물 X32 Compact 대신 OSC 질문에 답한다. 소리는 나지 않는다.
 import dgram from 'node:dgram'
 import { once } from 'node:events'
-import { headamp, two, type Value } from '../../packages/shared/mixer.ts'
+import { headamp, two, type Scene, type Value } from '../../packages/shared/mixer.ts'
 import { decode, encode, type OscArg } from '../../apps/desktop/src/mixer/osc.ts'
 import { formatNode, LEAVES, writeLeaf } from '../../apps/desktop/src/mixer/params.ts'
 
@@ -10,8 +10,7 @@ const REMOTE_MS = 10_000
 const REMOTE_MAX = 4
 const METER_MS = 50
 
-/** normal 평소, clip 킥 찌그러짐, feedback 2.5 kHz 하울링, buried 보컬 묻힘, dead 설교 마이크 무신호, nocast 방송 무음 */
-export type Scene = 'normal' | 'clip' | 'feedback' | 'buried' | 'dead' | 'nocast'
+export type { Scene }
 
 export type Sim = {
   port: number
@@ -63,7 +62,10 @@ function initialValues() {
 }
 
 /** 시나리오에 맞는 미터 한 장. 실물과 같은 리틀 엔디언 */
-function meterBlob(n: number, scene: Scene): Buffer {
+function meterBlob(n: number, scene: Scene, get: Sim['get']): Buffer {
+  /** 버스·메인은 페이더와 뮤트를 따라간다 */
+  const out = (at: string, db: number) =>
+    get(`${at}/mix/on`) ? jitter(db) + Number(get(`${at}/mix/fader`)) : -128
   const jitter = (db: number, by = 3) => db + (Math.random() - 0.5) * 2 * by
   if (n === 15) {
     const b = Buffer.alloc(4 + 200)
@@ -82,12 +84,16 @@ function meterBlob(n: number, scene: Scene): Buffer {
     for (let c = 1; c <= 16; c++) levels[c - 1] = jitter(-20)
     if (scene === 'clip') levels[6] = jitter(0, 1)
     if (scene === 'buried') for (const c of [3, 4, 5, 6]) levels[c - 1] = jitter(-38)
+    // 게인을 바꾸면 레벨도 바뀌어야 라인 체크를 연습할 수 있다
+    for (let c = 1; c <= 16; c++)
+      levels[c - 1] +=
+        Number(get(`${headamp(c - 1)}/gain`)) - 25 + Number(get(`/ch/${two(c)}/preamp/trim`))
     if (scene === 'dead') levels[0] = -128
   } else if (n === 2) {
-    for (let b = 1; b <= 16; b++) levels[b - 1] = jitter(-24)
+    for (let b = 1; b <= 16; b++) levels[b - 1] = out(`/bus/${two(b)}`, -24)
     if (scene === 'nocast') levels[15] = -128
-    levels[22] = jitter(-14)
-    levels[23] = jitter(-14)
+    levels[22] = out('/main/st', -14)
+    levels[23] = out('/main/st', -14)
   }
   const b = Buffer.alloc(4 + levels.length * 4)
   b.writeInt32LE(levels.length)
@@ -131,7 +137,7 @@ export async function startSim(port = 10023): Promise<Sim> {
       if (m.until < Date.now()) meters.delete(k)
       else
         sock.send(
-          encode(`meters/${m.n}`, [{ t: 'b', v: meterBlob(m.n, sim.scene) }]),
+          encode(`meters/${m.n}`, [{ t: 'b', v: meterBlob(m.n, sim.scene, sim.get) }]),
           m.port,
           m.address,
         )

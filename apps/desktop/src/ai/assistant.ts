@@ -1,5 +1,7 @@
 // AI 대화: 질문을 받아 도구를 오가며 답이나 제안 카드를 만든다. 적용은 사람이 누를 때 변경 엔진이 한다.
 import {
+  BACKUPS_MAX,
+  isFree,
   PROVIDERS,
   type AiSettings,
   type AiSlot,
@@ -21,13 +23,14 @@ import {
 } from '../../../../packages/shared/mixer.ts'
 import { stripName } from '../../../../packages/shared/labels.ts'
 import type { Db } from '../db/db.ts'
+import { scrub, type Log } from '../log.ts'
 import { looksSame, type ChangeEngine } from '../engine/engine.ts'
 import { halfway } from '../engine/rules.ts'
 import type { X32Client } from '../mixer/client.ts'
 import type { Analysis } from '../state/analysis.ts'
 import { diagnose } from './diagnose.ts'
 import { systemPrompt } from './prompt.ts'
-import { ADAPTERS, AiError, explain, type Reply, type Result } from './providers.ts'
+import { ADAPTERS, AiError, explain, SkipError, type Reply, type Result } from './providers.ts'
 import {
   naming,
   overview,
@@ -45,16 +48,25 @@ const QUESTION_MAX = 500
 const NO_AI: AiSettings = {
   fast: null,
   precise: null,
+  backups: [],
   monthlyLimit: 10,
   hideNames: false,
   note: '',
 }
 const NOTE_MAX = 1000
+// 답하지 못한 모델은 1분 쉬고, 이어서 실패하면 2, 4, 8… 분으로 늘린다(하루 한도에 걸린 경우)
+const REST_MS = 60_000
+const REST_MAX_MS = 3600_000
+const slotKey = (s: AiSlot) => `${s.provider}/${s.model}`
 
 /** 키를 저장할 때 잠그고 쓸 때 푼다(Electron safeStorage) */
 export type Secret = { seal: (text: string) => string; open: (sealed: string) => string }
 type Deps = {
+  /** 대화 */
   db: Db
+  /** 키·모델·쓴 요금. 데모 모드에서도 실제 것을 쓴다 */
+  appDb: Db
+  log: Log['add']
   engine: ChangeEngine
   client: () => X32Client | undefined
   analysis: () => Analysis
@@ -91,12 +103,14 @@ export class Assistant {
   #lastId: number
   #closed = false
   #running: AbortController | undefined
+  /** 잠시 쉬는 모델 */
+  #resting = new Map<string, { fails: number; until: number }>()
   /** 지금 적용하고 있는 카드. 두 번 누르거나, 우리가 쓴 값 때문에 만료되지 않게 한다 */
   #applying = new Set<number>()
 
   constructor(deps: Deps) {
     this.#d = deps
-    this.#settings = { ...NO_AI, ...JSON.parse(deps.db.getSetting('ai') ?? 'null') }
+    this.#settings = { ...NO_AI, ...JSON.parse(deps.appDb.getSetting('ai') ?? 'null') }
     this.#items = deps.db.sql
       .prepare('SELECT data FROM chat ORDER BY id')
       .all()
@@ -111,22 +125,27 @@ export class Assistant {
 
   settings = () => this.#settings
   keys = () =>
-    (Object.keys(PROVIDERS) as Provider[]).filter((p) => this.#d.db.getSetting(`aiKey.${p}`))
+    (Object.keys(PROVIDERS) as Provider[]).filter((p) => this.#d.appDb.getSetting(`aiKey.${p}`))
   chat = (): Chat => ({ items: this.#items, busy: !!this.#running, spent: this.#spent() })
 
   save(s: AiSettings) {
     if (typeof s?.monthlyLimit !== 'number' || !(s.monthlyLimit >= 0 && s.monthlyLimit <= 10_000))
       throw new Error('월 한도는 0–10,000달러 사이로 적어 주세요.')
+    const backups = s.backups ?? []
+    if (!Array.isArray(backups) || backups.length > BACKUPS_MAX)
+      throw new Error(`예비 모델은 ${BACKUPS_MAX}개까지 정할 수 있습니다.`)
     this.#settings = {
       fast: s.fast && checkSlot(s.fast),
       precise: s.precise && checkSlot(s.precise),
+      backups: backups.map(checkSlot),
       monthlyLimit: s.monthlyLimit,
       hideNames: s.hideNames === true,
       note: String(s.note ?? '')
         .trim()
         .slice(0, NOTE_MAX),
     }
-    this.#d.db.setSetting('ai', JSON.stringify(this.#settings))
+    this.#d.appDb.setSetting('ai', JSON.stringify(this.#settings))
+    this.#resting.clear()
   }
 
   saveKey(provider: Provider, key: string) {
@@ -134,16 +153,17 @@ export class Assistant {
     const clean = String(key ?? '').trim()
     // HTTP 머리글에 들어가므로 한글이나 줄바꿈이 섞이면 안 된다
     if (!/^[\x21-\x7e]{0,500}$/.test(clean)) throw new Error('API 키를 다시 복사해 주세요.')
-    this.#d.db.setSetting(`aiKey.${provider}`, clean && this.#d.secret.seal(clean))
+    this.#d.appDb.setSetting(`aiKey.${provider}`, clean && this.#d.secret.seal(clean))
+    this.#resting.clear()
   }
 
   #key(provider: Provider): string {
-    const sealed = this.#d.db.getSetting(`aiKey.${provider}`)
-    if (!sealed) throw new AiError(`설정에서 ${PROVIDERS[provider]}의 API 키를 넣어 주세요.`)
+    const sealed = this.#d.appDb.getSetting(`aiKey.${provider}`)
+    if (!sealed) throw new SkipError(`설정에서 ${PROVIDERS[provider]}의 API 키를 넣어 주세요.`)
     try {
       return this.#d.secret.open(sealed)
     } catch {
-      throw new AiError('저장한 API 키를 읽지 못했습니다. 설정에서 키를 다시 넣어 주세요.')
+      throw new SkipError('저장한 API 키를 읽지 못했습니다. 설정에서 키를 다시 넣어 주세요.')
     }
   }
 
@@ -179,16 +199,24 @@ export class Assistant {
     { provider, model, price }: AiSlot,
     ask: Omit<Parameters<(typeof ADAPTERS)[Provider]['start']>[0], 'key' | 'model' | 'baseURL'>,
   ) {
-    const { baseURL, db } = this.#d
+    const { baseURL, appDb, log } = this.#d
     const next = ADAPTERS[provider].start({ ...ask, key: this.#key(provider), model, baseURL })
     return async (results?: Result[]): Promise<Reply> => {
-      if (this.#spent() >= this.#settings.monthlyLimit)
-        throw new AiError(
+      const free = price[0] === 0 && price[1] === 0
+      if (!free && this.#spent() >= this.#settings.monthlyLimit)
+        throw new SkipError(
           '이번 달 AI 요금 한도를 다 썼습니다. 설정에서 한도를 올리거나 직접 조작해 주세요.',
         )
-      const r = await next(results)
+      const start = performance.now()
+      const seconds = () => +((performance.now() - start) / 1000).toFixed(1)
+      const r = await next(results).catch((e) => {
+        const { status, message } = e as { status?: number; message?: string }
+        log('ai-fail', { provider, model, seconds: seconds(), status, error: scrub(message) })
+        throw e
+      })
+      log('ai', { provider, model, seconds: seconds(), ...r.usage, stop: r.stop })
       const cost = (r.usage.input * price[0] + r.usage.output * price[1]) / 1e6
-      db.sql
+      appDb.sql
         .prepare(
           'INSERT INTO ai_usage (at, provider, model, input, output, cost) VALUES (?, ?, ?, ?, ?, ?)',
         )
@@ -200,10 +228,36 @@ export class Assistant {
     }
   }
 
+  /** 첫 모델부터 차례로 시도한다. 한도·장애면 다음 모델에 처음부터 다시 묻는다 */
+  async #chain<T>(
+    first: AiSlot,
+    run: (slot: AiSlot) => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const all = new Map([first, ...this.#settings.backups].map((s) => [slotKey(s), s]))
+    const awake = [...all].filter(([k]) => (this.#resting.get(k)?.until ?? 0) <= Date.now())
+    let last: unknown
+    // 모두 쉬는 중이면 그래도 한 번씩 물어본다
+    for (const [key, slot] of awake.length ? awake : all)
+      try {
+        const answer = await run(slot)
+        this.#resting.delete(key)
+        return answer
+      } catch (e) {
+        if (signal?.aborted || (e instanceof AiError && !(e instanceof SkipError))) throw e
+        last = e
+        if (e instanceof SkipError) continue
+        const fails = (this.#resting.get(key)?.fails ?? 0) + 1
+        const rest = Math.min(REST_MS * 2 ** (fails - 1), REST_MAX_MS)
+        this.#resting.set(key, { fails, until: Date.now() + rest })
+      }
+    throw last
+  }
+
   /** 이번 달에 쓴 요금 USD */
   #spent(): number {
     const now = new Date()
-    const r = this.#d.db.sql
+    const r = this.#d.appDb.sql
       .prepare('SELECT total(cost) AS cost FROM ai_usage WHERE at >= ?')
       .get(new Date(now.getFullYear(), now.getMonth()).getTime())
     return r!.cost as number
@@ -216,6 +270,8 @@ export class Assistant {
     const full = { ...item, id: ++this.#lastId, at: Date.now() }
     this.#items = [...this.#items, full].slice(-CHAT_KEEP)
     this.#store(full)
+    // 새 대화를 시작하면 DB 에서는 지워지므로 기록에 남긴다
+    this.#d.log('chat', full)
     this.#d.db.sql.prepare('DELETE FROM chat WHERE id < ?').run(this.#items[0].id)
     this.#d.onChat()
   }
@@ -229,6 +285,7 @@ export class Assistant {
       i.id === id ? { ...i, proposal: { ...i.proposal!, ...patch } } : i,
     )
     const item = this.#items.find((i) => i.id === id)
+    this.#d.log('card', { id, ...patch })
     if (item) this.#store(item)
     this.#d.onChat()
   }
@@ -261,11 +318,13 @@ export class Assistant {
 
     const running = (this.#running = new AbortController())
     this.#add({ role: 'user', who: who.name, text })
-    return this.#answer(who, slot, running.signal)
+    return this.#chain(slot, (s) => this.#answer(who, s, running.signal), running.signal)
       .catch((e) =>
         this.#add({
           role: 'note',
-          text: running.signal.aborted ? '답을 멈췄습니다.' : explain(e),
+          text: running.signal.aborted
+            ? '답을 멈췄습니다.'
+            : `${explain(e)}${e instanceof AiError ? '' : ' 아래 빠른 버튼은 AI 없이도 됩니다.'}`,
           ...(!running.signal.aborted && other && { retry: { text, precise: !precise } }),
         }),
       )
@@ -283,7 +342,7 @@ export class Assistant {
       symptom: raw.symptom,
       place: PLACES.find((p) => p === raw.place) ?? '',
     } as const
-    const c = this.#context(who)
+    const c = this.#context(who, this.#settings.hideNames)
     const picked = String(target)
       .split(' ')
       .filter((id) => /^(ch|bus)\/\d\d$/.test(id))
@@ -298,35 +357,37 @@ export class Assistant {
     )
     this.#add({ role: 'user', who: who.name, text: say })
     const rule = { quick, say, targets }
-    if (options) this.#propose(text, { options, status: 'open' }, rule)
+    if (options) this.#propose(text, { options, status: 'open' }, { rule })
     else this.#add({ role: 'ai', text, rule })
   }
 
-  /** 변경 요약을 한 단락으로 다시 쓴다 */
-  async rewrite(facts: string): Promise<string> {
+  /** 변경 요약을 한 단락으로 다시 쓴다. facts 는 이름을 뺄지 받아 글을 만든다 */
+  async rewrite(facts: (hide: boolean) => string): Promise<string> {
     const slot = this.#settings.fast ?? this.#settings.precise
     if (!slot) throw new Error('설정에서 AI 모델을 먼저 골라 주세요.')
     try {
-      const next = this.#start(slot, {
-        system:
-          '너는 교회 방송실의 음향 도우미다. 예배 동안 믹서에서 바뀐 내용을 다음 봉사자에게 넘기는 글을 쓴다. 한국어 존댓말, 쉬운 일상어, 한 단락으로 다섯 문장 안팎. 적힌 사실만 쓰고 원인을 지어내지 않는다. 다음에 확인할 것이 있으면 마지막에 한 문장으로 적는다. 표나 마크다운 기호를 쓰지 않는다.',
-        history: [{ role: 'user', text: facts }],
-        tools: [],
-        signal: AbortSignal.timeout(60_000),
-      })
-      const { text } = await next()
-      if (!text.trim()) throw new AiError('AI가 빈 답을 보냈습니다. 다시 해 주세요.')
-      return text.trim()
+      const write = async (slot: AiSlot) => {
+        const next = this.#start(slot, {
+          system:
+            '너는 교회 방송실의 음향 도우미다. 예배 동안 믹서에서 바뀐 내용을 다음 봉사자에게 넘기는 글을 쓴다. 한국어 존댓말, 쉬운 일상어, 한 단락으로 다섯 문장 안팎. 적힌 사실만 쓰고 원인을 지어내지 않는다. 다음에 확인할 것이 있으면 마지막에 한 문장으로 적는다. 표나 마크다운 기호를 쓰지 않는다.',
+          history: [{ role: 'user', text: facts(this.#settings.hideNames || isFree(slot)) }],
+          tools: [],
+          signal: AbortSignal.timeout(60_000),
+        })
+        const { text } = await next()
+        if (!text.trim()) throw new AiError('AI가 빈 답을 보냈습니다. 다시 해 주세요.')
+        return text.trim()
+      }
+      return await this.#chain(slot, write)
     } catch (e) {
       throw new Error(explain(e))
     }
   }
 
-  #context(who: Who): Context {
+  #context(who: Who, hideNames: boolean): Context {
     const { client, strips, analysis, alerts, engine } = this.#d
     const mixer = client()
     const real: Values = Object.fromEntries(mixer?.values ?? [])
-    const { hideNames } = this.#settings
     return {
       connected: mixer?.status.phase === 'ready',
       real,
@@ -341,7 +402,9 @@ export class Assistant {
   }
 
   async #answer(who: Who, slot: AiSlot, signal: AbortSignal) {
-    const c = this.#context(who)
+    const hide = this.#settings.hideNames || isFree(slot)
+    const { model } = slot
+    const c = this.#context(who, hide)
     const next = this.#start(slot, {
       system: systemPrompt({
         service: this.#d.engine.service,
@@ -349,7 +412,7 @@ export class Assistant {
         strips: usedStrips(c.real, c.strips, c.hideNames),
         note: c.hideNames ? '' : this.#settings.note,
       }),
-      history: this.#history(JSON.stringify(overview(c))),
+      history: this.#history(JSON.stringify(overview(c)), hide ? c.real : undefined),
       tools: TOOLS,
       signal,
     })
@@ -361,15 +424,15 @@ export class Assistant {
       said = r.text.trim() || said
       if (!r.calls.length) {
         if (!said) throw new AiError('AI가 빈 답을 보냈습니다. 다시 물어봐 주세요.')
-        return this.#add({ role: 'ai', text: said })
+        return this.#add({ role: 'ai', text: said, model })
       }
       results = []
       for (const call of r.calls) {
-        const out = await runTool(call, this.#context(who))
+        const out = await runTool(call, this.#context(who, hide))
         signal.throwIfAborted()
-        if ('proposal' in out) return this.#propose(said, out.proposal)
+        if ('proposal' in out) return this.#propose(said, out.proposal, { model })
         if ('question' in out)
-          return this.#add({ role: 'ai', text: out.question, choices: out.choices })
+          return this.#add({ role: 'ai', text: out.question, choices: out.choices, model })
         results.push({ id: call.id, name: call.name, text: out.text, error: out.error === true })
       }
     }
@@ -377,14 +440,28 @@ export class Assistant {
   }
 
   // shortcut: 오래된 대화는 요약하지 않고 뺀다. 앞 이야기를 잊는 일이 잦으면 요약을 붙인다
-  #history(state: string) {
+  /** secret 을 주면 프로그램과 AI 가 쓴 글에서 채널 이름을 지운다(사람이 쓴 질문은 그대로) */
+  #history(state: string, secret?: Values) {
+    const names = secret
+      ? [
+          ...this.#d.strips().map((s) => s.name),
+          ...Object.entries(secret).flatMap(([a, v]) =>
+            a.endsWith('/config/name') ? [String(v)] : [],
+          ),
+        ]
+          .filter(Boolean)
+          .toSorted((a, b) => b.length - a.length)
+      : []
+    const clean = (text: string) => names.reduce((t, n) => t.replaceAll(n, ''), text)
     const talk = this.#items.filter((i) => i.role !== 'note')
     const asked = talk.flatMap((i, n) => (i.role === 'user' ? [n] : []))
     const recent = talk.slice(asked.at(-HISTORY_TURNS) ?? asked[0])
     return recent.map((i, n) => {
-      const parts = [i.text]
-      if (i.choices) parts.push(`(버튼: ${i.choices.join(' / ')})`)
-      if (i.proposal) parts.push(proposalText(i.proposal))
+      // 빠른 버튼으로 보낸 질문은 프로그램이 이름을 넣어 쓴 글이다
+      const typed = i.role === 'user' && !recent[n + 1]?.rule
+      const parts = [typed ? i.text : clean(i.text)]
+      if (i.choices) parts.push(clean(`(버튼: ${i.choices.join(' / ')})`))
+      if (i.proposal) parts.push(clean(proposalText(i.proposal)))
       if (n === recent.length - 1) parts.push(`[지금 상태] ${state}`)
       return {
         role: i.role === 'user' ? ('user' as const) : ('assistant' as const),
@@ -395,8 +472,8 @@ export class Assistant {
 
   // ── 제안 카드 ──
 
-  #propose(text: string, proposal: Proposal, rule?: ChatItem['rule']) {
-    this.#add({ role: 'ai', text, proposal, ...(rule && { rule }) })
+  #propose(text: string, proposal: Proposal, from: Pick<ChatItem, 'rule' | 'model'>) {
+    this.#add({ role: 'ai', text, proposal, ...from })
     // 검사한 뒤 카드를 띄우기까지 사이에 바뀌었을 수 있다
     this.changed(Object.fromEntries(this.#d.client()?.values ?? []))
   }

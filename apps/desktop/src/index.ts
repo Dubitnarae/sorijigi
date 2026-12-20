@@ -1,8 +1,10 @@
+import { release } from 'node:os'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, safeStorage, shell } from 'electron'
 import electronUpdater from 'electron-updater'
 import { openDb } from './db/db.ts'
-import { startServer } from './server/server.ts'
+import { startApp } from './app.ts'
+import { openLog, scrub } from './log.ts'
 import { createUpdater } from './updater.ts'
 
 const PORT = 8932
@@ -17,29 +19,45 @@ else {
     win?.focus()
   })
   app.on('window-all-closed', () => app.quit())
+  const log = openLog(join(app.getPath('userData'), 'logs'))
+  const trouble = (kind: string, e: unknown) =>
+    log.add(kind, { error: scrub((e as Error)?.stack ?? e) })
+  // 적기만 하고, 죽을지 말지는 원래대로 둔다
+  process.on('uncaughtExceptionMonitor', (e) => trouble('crash', e))
+  process.on('unhandledRejection', (e) => trouble('crash', e))
   app.whenReady().then(async () => {
+    log.add('start', { version: app.getVersion(), windows: release() })
     try {
       const dev = process.env.ELECTRON_RENDERER_URL
       const db = openDb(join(app.getPath('userData'), 'sorijigi.db'))
       const { autoUpdater } = electronUpdater
       const updater = app.isPackaged ? createUpdater(autoUpdater) : undefined
-      const server = await startServer({
+      autoUpdater.on('error', (e) => trouble('update-fail', e))
+      const options = {
         db,
+        log,
         uiDir: join(import.meta.dirname, '../renderer'),
         port: PORT,
         devOrigin: dev && new URL(dev).origin,
         updater,
         // Windows 로그인 계정으로 잠그므로 DB 파일만 가져가서는 키를 읽을 수 없다
         secret: {
-          seal: (text) => safeStorage.encryptString(text).toString('base64'),
-          open: (sealed) => safeStorage.decryptString(Buffer.from(sealed, 'base64')),
+          seal: (text: string) => safeStorage.encryptString(text).toString('base64'),
+          open: (sealed: string) => safeStorage.decryptString(Buffer.from(sealed, 'base64')),
         },
+      }
+      const server = await startApp(options, (e) => {
+        dialog.showErrorBox(
+          '데모 모드를 바꾸지 못했습니다',
+          `소리지기를 끄고 다시 켜 주세요. ${String(e)}`,
+        )
       })
       // 예배 중에 껐다 켤 때 설치를 기다리게 하지 않는다
       app.on('before-quit', () => {
         autoUpdater.autoInstallOnAppQuit = !server.inService()
       })
       app.on('will-quit', () => {
+        log.add('quit')
         server.close()
         db.close()
       })
@@ -51,6 +69,8 @@ else {
         autoHideMenuBar: true,
         webPreferences: { sandbox: true },
       })
+      win.webContents.on('render-process-gone', (_e, d) => log.add('window-gone', { ...d }))
+      win.on('unresponsive', () => log.add('window-stuck'))
       const page = dev ?? server.url
       const guide = new URL('/guide.html', page).href
       win.webContents.setWindowOpenHandler(({ url }) => {
@@ -61,6 +81,7 @@ else {
       // 인터넷이 없어도 쓰는 데 지장이 없으므로 조용히 넘어간다
       updater?.check().catch(() => {})
     } catch (e) {
+      trouble('start-fail', e)
       const busy = (e as NodeJS.ErrnoException).code === 'EADDRINUSE'
       dialog.showErrorBox(
         '소리지기를 열지 못했습니다',

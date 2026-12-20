@@ -524,6 +524,7 @@ input[type='range'] {
 .alerts {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   padding: 8px 20px;
   background: #4a3517;

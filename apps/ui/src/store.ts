@@ -53,10 +53,11 @@ let store: Store = {
   shared: {
     service: false,
     viewOnly: false,
+    demo: null,
     slots: [],
     strips: [],
     limits: DEFAULT_LIMITS,
-    ai: { fast: null, precise: null, monthlyLimit: 0, hideNames: false, note: '' },
+    ai: { fast: null, precise: null, backups: [], monthlyLimit: 0, hideNames: false, note: '' },
     aiKeys: [],
   },
   log: [],
@@ -184,6 +185,22 @@ function open() {
   }
 }
 open()
+
+let errorsLeft = 20 // 같은 오류가 되풀이돼도 기록이 넘치지 않게 한다
+const logError = (e: unknown) => {
+  if (errorsLeft-- > 0) api.logError(String((e as Error)?.stack ?? e)).catch(() => {})
+}
+window.addEventListener('error', (e) => logError(e.error ?? e.message))
+window.addEventListener('unhandledrejection', (e) => logError(e.reason))
+
+/** 글을 파일로 내려받는다 */
+export function download(name: string, json: string) {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
+  a.download = `${name}_${new Date().toLocaleDateString('sv')}.json`
+  a.click()
+  URL.revokeObjectURL(a.href)
+}
 
 let toastTimer = 0
 export function toast(text: string) {

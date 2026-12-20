@@ -98,6 +98,17 @@ export type Handover = { from: number; at: number; text: string; ai?: string }
 /** 복원하면 바뀔 항목. blocked 면 이유를 적고 복원에서 뺀다 */
 export type DiffItem = { address: string; from: Value; to: Value; blocked?: string }
 
+/** 데모 모드에서 흉내 내는 상황 */
+export const SCENES = {
+  normal: '평소',
+  clip: '킥이 찌그러짐',
+  feedback: '하울링(삐 소리)',
+  buried: '보컬이 묻힘',
+  dead: '설교 마이크 무신호',
+  nocast: '방송 무음',
+}
+export type Scene = keyof typeof SCENES
+
 export type Limits = Record<
   'fader' | 'gain' | 'eqGain' | 'send' | 'group' | 'total',
   [number, number]
@@ -169,6 +180,13 @@ export type Api = {
   loadPreset: (id: number) => ChangeResult
   setService: (on: boolean) => void
   setViewOnly: (on: boolean) => void
+  /** 가상 믹서로 바꾸거나 실제로 돌아온다. 곧 서버가 다시 열린다 */
+  setDemo: (on: boolean) => void
+  setScene: (scene: Scene) => void
+  /** 개발자에게 줄 기록 파일(JSON) */
+  exportLog: () => string
+  /** 화면에서 난 오류를 기록에 남긴다 */
+  logError: (text: string) => void
   saveSlots: (slots: Slot[]) => void
   handover: () => Handover | null
   /** ai 면 저장된 요약을 AI 가 다시 쓰고, 아니면 오늘 변경을 새로 모은다 */
@@ -221,9 +239,14 @@ export const PROVIDERS: Record<Provider, string> = {
 }
 /** 요금은 100만 토큰마다 USD [보낸 글, 받은 글] */
 export type AiSlot = { provider: Provider; model: string; price: [number, number] }
+/** 요금이 0 이면 무료로 본다. 무료 AI 는 보낸 내용을 회사가 쓸 수 있어 이름을 보내지 않는다 */
+export const isFree = (s: AiSlot) => s.price.every((p) => p === 0)
+export const BACKUPS_MAX = 3
 export type AiSettings = {
   fast: AiSlot | null
   precise: AiSlot | null
+  /** 위 모델이 한도나 장애로 답하지 못할 때 차례로 물어볼 모델 */
+  backups: AiSlot[]
   /** 한 달 한도 USD. 넘으면 AI 를 부르지 않는다 */
   monthlyLimit: number
   /** 채널 이름·메모·바꾼 사람을 AI 회사에 보내지 않는다 */
@@ -261,6 +284,8 @@ export type ChatItem = {
   text: string
   choices?: string[]
   proposal?: Proposal
+  /** 답한 AI 모델 */
+  model?: string
   /** AI 없이 진단한 답. say 는 AI 에게 이어서 물을 글, targets 는 되묻기 버튼 */
   rule?: { quick: QuickPick; say: string; targets?: { id: string; label: string }[] }
   /** 다른 모델로 다시 물어볼 수 있을 때 */
@@ -272,6 +297,8 @@ export type Shared = {
   service: boolean
   /** 보기만: 누구도 이 프로그램으로 믹서를 바꿀 수 없다 */
   viewOnly: boolean
+  /** 데모 모드면 흉내 내는 상황, 아니면 null */
+  demo: Scene | null
   slots: Slot[]
   strips: StripInfo[]
   limits: Limits

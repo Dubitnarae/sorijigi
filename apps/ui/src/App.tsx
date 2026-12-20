@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { version } from '../../../package.json'
 import { label, stripName } from '../../../packages/shared/labels.ts'
-import { ROLES, two, type MixerInfo, type Role } from '../../../packages/shared/mixer.ts'
+import {
+  ROLES,
+  SCENES,
+  two,
+  type MixerInfo,
+  type Role,
+  type Scene,
+} from '../../../packages/shared/mixer.ts'
 import { Chat } from './Chat.tsx'
 import { History } from './History.tsx'
 import { LineCheck } from './LineCheck.tsx'
@@ -142,10 +149,13 @@ function Rail(p: { mixing: boolean; sending: boolean; onSending: () => void }) {
 }
 
 function Connect() {
+  const demo = useStore((s) => s.shared.demo)
+  const local = useStore((s) => s.me?.local)
   const status = useStore((s) => s.status)
   const [found, setFound] = useState<MixerInfo[] | null>(null)
   const [typed, setTyped] = useState('')
   const [searching, setSearching] = useState(false)
+  if (demo) return null
   return (
     <section className="card connect">
       <h3>믹서 연결</h3>
@@ -190,7 +200,41 @@ function Connect() {
         </label>
         <button>연결</button>
       </form>
+      {local && (
+        <>
+          <h3>데모 모드</h3>
+          <p className="dim">
+            믹서 없이 가상 믹서로 모든 기능을 써 봅니다. 실제 믹서와는 연결을 끊고, 데모에서 바꾼
+            내용은 끝내면 사라집니다(AI 키와 모델 설정은 남음).
+          </p>
+          <button onClick={() => tryCall(api.setDemo(true))}>데모 모드 시작</button>
+        </>
+      )}
     </section>
+  )
+}
+
+function DemoBar() {
+  const demo = useStore((s) => s.shared.demo)
+  const me = useStore((s) => s.me)
+  if (!demo) return null
+  return (
+    <div className="alerts" role="status">
+      <span>데모 모드 — 가상 믹서입니다. 실제 소리는 바뀌지 않습니다</span>
+      {me?.role === 'admin' && (
+        <label>
+          상황{' '}
+          <select value={demo} onChange={(e) => tryCall(api.setScene(e.target.value as Scene))}>
+            {Object.entries(SCENES).map(([k, name]) => (
+              <option key={k} value={k}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {me?.local && <button onClick={() => tryCall(api.setDemo(false))}>데모 끝내기</button>}
+    </div>
   )
 }
 
@@ -256,6 +300,7 @@ export function App() {
     <div className="app">
       {service && <div className="service-edge" />}
       <StatusBar tab={shown} setTab={setTab} />
+      <DemoBar />
       {viewOnly && (
         <div className="alerts" role="status">
           <span>보기만 하는 중 — 이 프로그램으로는 믹서가 바뀌지 않습니다</span>

@@ -78,6 +78,7 @@ const boot = async () => {
 const settings = (provider: Provider): AiSettings => ({
   fast: { provider, model: `${provider}-x`, price: [10, 50] },
   precise: null,
+  backups: [],
   monthlyLimit: 10,
   hideNames: false,
   note: '',
@@ -297,6 +298,78 @@ test('월 한도를 넘으면 부르지 않고, 실패하면 다른 모델을 �
   const before = ai.requests.length
   expect((await ask()).text).toContain('한도')
   expect(ai.requests.length).toBe(before)
+})
+
+const FREE: [number, number] = [0, 0]
+test('한도에 걸리면 다음 모델이 답하고, 걸린 모델은 잠시 쉰다', async () => {
+  const lite = { provider: 'gemini' as const, model: 'lite', price: FREE }
+  const flash = { ...lite, model: 'flash' }
+  await use('gemini', { fast: lite, backups: [flash], monthlyLimit: 0 })
+  const asked = () => ai.requests.map((r) => r.path.match(/(lite|flash)/)![0])
+  brain = (_, seen) => (seen.path.includes('lite') ? { status: 429 } : card(up2))
+  const item = await ask()
+  expect(item).toMatchObject({ model: 'flash', proposal: { status: 'open' } })
+  expect(asked()).toEqual(['lite', 'flash'])
+  // 쉬는 동안에는 바로 다음 모델로 간다
+  await ask()
+  expect(asked()).toEqual(['lite', 'flash', 'flash'])
+  // 모두 안 되면 이유와 함께 빠른 버튼을 알려 준다
+  brain = () => ({ status: 503 })
+  expect((await ask()).text).toContain('빠른 버튼')
+  // 모두 쉬고 있으면 그래도 처음부터 물어본다. 되면 다시 쓴다
+  ai.requests.length = 0
+  brain = () => ({ text: '네' })
+  expect(await ask()).toMatchObject({ model: 'lite', text: '네' })
+  expect(asked()).toEqual(['lite'])
+  expect(chat.spent).toBe(0)
+})
+
+test('답을 막거나 사람이 멈추면 다음 모델로 넘기지 않고, 유료 한도가 차면 무료로 넘어간다', async () => {
+  const free = { provider: 'gemini' as const, model: 'gemini-x', price: FREE }
+  await use('gemini')
+  await use('claude', { backups: [free] })
+  brain = () => ({ refuse: true })
+  expect((await ask()).text).toContain('답하지 않았')
+  expect(ai.requests).toHaveLength(1)
+  brain = () => ({ hang: true })
+  await call('ask', '하나', false)
+  await vi.waitFor(() => expect(ai.requests).toHaveLength(2))
+  await call('stopAi')
+  await vi.waitFor(() => expect(chat.busy).toBe(false))
+  expect(ai.requests).toHaveLength(2)
+  brain = () => ({ text: '네' })
+  await call('saveAi', { ...settings('claude'), backups: [free], monthlyLimit: 0 })
+  expect((await ask()).model).toBe('gemini-x')
+  const many = Array(4).fill(free)
+  expect((await call('saveAi', { ...settings('claude'), backups: many })).error).toContain('3개')
+})
+
+test('무료 모델에는 이름을 보내지 않는다. 앞선 답과 빠른 버튼 글에 든 이름도 지운다', async () => {
+  const strip = {
+    id: 'ch/04',
+    kind: '보컬',
+    grp: '',
+    place: '철수자리',
+    memo: '',
+    protected: false,
+  }
+  await call('saveStrip', { ...strip, name: '김철수' })
+  brain = () => ({ text: '채널 4 김철수가 작습니다.' })
+  await use()
+  await ask('보컬이 작아요')
+  expect(JSON.stringify(ai.requests)).toContain('김철수')
+  await call('diagnose', { symptom: 'quiet', place: '' }, 'ch/04')
+  await vi.waitFor(() => expect(last().rule).toBeTruthy())
+  ai.requests.length = 0
+  await use('gemini', {
+    fast: { provider: 'gemini', model: 'gemini-x', price: FREE },
+    note: '울림',
+  })
+  await ask('아직 작아요')
+  const sent = JSON.stringify(ai.requests.map((r) => r.body))
+  expect(sent).toContain('채널 4')
+  expect(sent).toContain('ch/04 | 보컬')
+  expect(sent).not.toMatch(/김철수|철수자리|우리 교회 메모/)
 })
 
 test('한 번에 하나만 묻고, 멈출 수 있다', async () => {

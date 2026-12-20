@@ -252,6 +252,8 @@ function parse(json: string): unknown {
 
 /** 화면에 그대로 보여 줄 오류 */
 export class AiError extends Error {}
+/** 이 모델만 못 쓰는 것이라 다음 모델에 물어보면 되는 오류 */
+export class SkipError extends AiError {}
 
 /** 세 회사의 오류를 사람이 할 일로 바꾼다. 세 SDK 모두 HTTP 오류에 status 를 단다 */
 export function explain(e: unknown): string {

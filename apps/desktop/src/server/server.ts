@@ -11,6 +11,7 @@ import {
   HOLD_MS,
   PC_NAME,
   quickText,
+  SCENES,
   SYMPTOMS,
   PLACES,
   type Alert,
@@ -29,6 +30,7 @@ import {
 } from '../../../../packages/shared/mixer.ts'
 import { Assistant, type Secret } from '../ai/assistant.ts'
 import type { Db } from '../db/db.ts'
+import { NO_LOG, scrub, type Log } from '../log.ts'
 import { ChangeEngine } from '../engine/engine.ts'
 import { X32Client } from '../mixer/client.ts'
 import { discover } from '../mixer/discover.ts'
@@ -38,6 +40,7 @@ import { ServiceMode } from '../state/service.ts'
 import { summarize } from '../state/summary.ts'
 import { naming } from '../ai/tools.ts'
 import type { Updater } from '../updater.ts'
+import type { Sim } from '../../../../tools/x32-sim/sim.ts'
 import { createAccess, isLan, lanAddresses, type Session } from './access.ts'
 
 const FLUSH_MS = 50 // 바뀐 값을 모아서 보내는 간격
@@ -52,6 +55,8 @@ const ALERT_MS = 250
 const REFIND_MS = 10_000
 const HOT_DB = -3 // 메인이 이보다 크면 소리를 키우는 제안을 막는다
 const SILENT_MS = 30_000
+const ALERT_LOG_MS = 60_000 // 깜빡이는 경고로 기록이 넘치지 않게 한다
+const LOG_CHANGES = 5000
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -68,10 +73,18 @@ const rounded = (m: MeterFrame): MeterFrame => {
 /** 이어진 화면 하나. me 가 없으면 아직 PIN 을 넣지 않은 기기 */
 type Peer = { ws: WebSocket; ip: string; me?: Me; session?: Session; seen: boolean }
 /** 신고자가 부를 수 있는 기능. 나머지는 모두 막는다 */
-const REPORTER_CAN = new Set<keyof Api>(['report', 'logout'])
+const REPORTER_CAN = new Set<keyof Api>(['report', 'logout', 'logError'])
+/** 화면이 저절로 부르거나 너무 잦아 기록하지 않는 기능. 변경은 변경 이력에 남는다 */
+const QUIET = new Set<keyof Api>(['change', 'history', 'handover', 'logError'])
 
-type Options = {
+export type Options = {
   db: Db
+  /** AI 설정과 기록 내보내기에 쓰는 실제 DB. 데모가 아니면 db 와 같다 */
+  appDb?: Db
+  /** 데모 모드면 그 가상 믹서 */
+  demo?: Sim
+  switchDemo?: (on: boolean) => Promise<void>
+  log?: Log
   uiDir: string
   port: number
   /** 개발 서버처럼 주소가 다른 화면을 허용할 때 */
@@ -90,6 +103,10 @@ type Options = {
 
 export async function startServer({
   db,
+  appDb = db,
+  demo,
+  switchDemo,
+  log = NO_LOG,
   uiDir,
   port,
   devOrigin,
@@ -133,6 +150,8 @@ export async function startServer({
   engine.viewOnly = db.getSetting('viewOnly') === 'on'
   const assistant = new Assistant({
     db,
+    appDb,
+    log: log.add,
     engine,
     client: () => client,
     analysis: () => analysis,
@@ -317,7 +336,13 @@ export async function startServer({
     offlineSince = performance.now()
     client = new X32Client(host, mixerPort)
     let first = true
+    let phase = ''
     client.on('status', (s) => {
+      if (s.phase !== phase) {
+        phase = s.phase
+        const { model, firmware, missing } = s
+        log.add('mixer', { phase, host, model, firmware, ...(missing.length && { missing }) })
+      }
       if (s.phase === 'offline') offlineSince = performance.now()
       newStatus = s
       if (s.phase !== 'ready' || !first) return
@@ -361,6 +386,7 @@ export async function startServer({
     engine,
     slots: settings.slots,
     onChange(on, since) {
+      log.add('service', { on })
       const at = Date.now()
       if (!on) saveHandover({ from: since, at, text: facts(since, at) })
       broadcast({ t: 'shared', shared: shared() })
@@ -370,6 +396,7 @@ export async function startServer({
   const shared = (): Shared => ({
     service: engine.service,
     viewOnly: engine.viewOnly,
+    demo: demo?.scene ?? null,
     slots: settings.slots(),
     strips: settings.strips(),
     limits: settings.limits(),
@@ -392,6 +419,7 @@ export async function startServer({
   } = {
     connect(who, host) {
       adminOnly(who)
+      if (demo) throw new Error('데모 모드를 끝낸 뒤에 연결할 수 있습니다.')
       if (!isIPv4(host)) throw new Error('주소는 192.168.0.10 처럼 숫자로 적어 주세요.')
       connect(host)
     },
@@ -433,6 +461,44 @@ export async function startServer({
       db.setSetting('viewOnly', engine.viewOnly ? 'on' : 'off')
       broadcast({ t: 'shared', shared: shared() })
     },
+    setDemo(who, on) {
+      pcOnly(who)
+      if (!switchDemo) throw new Error('여기서는 데모 모드를 쓸 수 없습니다.')
+      if (on === true && engine.service)
+        throw new Error('예배 모드에서는 데모 모드를 켤 수 없습니다.')
+      // 서버가 닫히기 전에 답이 나가야 한다
+      setTimeout(() => void switchDemo(on === true), 100)
+    },
+    setScene(who, scene) {
+      adminOnly(who)
+      if (!demo || !Object.hasOwn(SCENES, String(scene))) throw new Error('모르는 상황입니다.')
+      demo.scene = scene
+      broadcast({ t: 'shared', shared: shared() })
+    },
+    exportLog(who) {
+      // 대화와 이름이 들어 있어 암호화되지 않은 Wi-Fi 로는 보내지 않는다
+      pcOnly(who)
+      const changes = appDb.sql
+        .prepare('SELECT * FROM change_log ORDER BY id DESC LIMIT ?')
+        .all(LOG_CHANGES)
+        .map((r) => ({ ...r, items: JSON.parse(String(r.items)) }))
+      return JSON.stringify({
+        app: 'sorijigi-log',
+        at: new Date().toLocaleString('sv'),
+        ai: assistant.settings(),
+        config: JSON.parse(config(appDb).exportAll()),
+        mixer: demo ? null : { status: client?.status, values: engine.current() },
+        changes,
+        log: log.read().map((line) => {
+          try {
+            return JSON.parse(line)
+          } catch {
+            return line // 적는 도중에 PC 가 꺼진 줄
+          }
+        }),
+      })
+    },
+    logError: (who, text) => log.add('ui-error', { who: who.name, error: scrub(text) }),
     saveSlots(who, slots) {
       adminOnly(who)
       settings.saveSlots(slots)
@@ -447,7 +513,7 @@ export async function startServer({
         const from = new Date(now).setHours(0, 0, 0, 0)
         return saveHandover({ from, at: now, text: facts(from, now) })
       }
-      const text = await assistant.rewrite(facts(old.from, old.at, assistant.settings().hideNames))
+      const text = await assistant.rewrite((hide) => facts(old.from, old.at, hide))
       // 기다리는 사이 새 요약이 만들어졌으면 덮어쓰지 않는다
       if (handover()?.at !== old.at) throw new Error('그사이 새 요약이 만들어졌습니다.')
       return saveHandover({ ...old, ai: text })
@@ -618,8 +684,16 @@ export async function startServer({
       }
       if (typeof msg?.id !== 'number') return
       try {
-        send(ws, { t: 'reply', id: msg.id, value: await run(peer, msg) })
+        const value = await run(peer, msg)
+        send(ws, { t: 'reply', id: msg.id, value })
+        const who = peer.me?.name
+        // 인자에는 키나 PIN 이 있을 수 있어 적지 않는다
+        if (!QUIET.has(msg.name)) log.add('call', { name: msg.name, who })
+        const r = value as ChangeResult | undefined
+        if (r?.ok === false) log.add('refused', { name: msg.name, who, text: r.text })
       } catch (e) {
+        const name = String(msg.name).slice(0, 40)
+        log.add('error', { name, who: peer.me?.name, error: scrub((e as Error).message) })
         send(ws, { t: 'reply', id: msg.id, error: (e as Error).message })
       }
     })
@@ -662,6 +736,7 @@ export async function startServer({
     }
     for (const [a, h] of held) if (h.until < Date.now()) held.delete(a)
   }, PING_MS)
+  const alertLogged = new Map<string, number>()
   const alertTimer = setInterval(() => {
     const ids = settings
       .strips()
@@ -670,6 +745,12 @@ export async function startServer({
     const next = client?.status.phase === 'offline' ? [] : analysis.alerts(ids)
     if (JSON.stringify(next) === JSON.stringify(alerts)) return
     alerts = next
+    for (const a of alerts) {
+      const key = `${a.kind} ${a.ch}`
+      if (Date.now() - (alertLogged.get(key) ?? 0) < ALERT_LOG_MS) continue
+      alertLogged.set(key, Date.now())
+      log.add('alert', { what: a.kind, ch: a.ch, text: a.text })
+    }
     broadcast({ t: 'alerts', alerts })
   }, ALERT_MS)
   service.tick()

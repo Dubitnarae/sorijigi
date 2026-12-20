@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { lessons } from '../../../packages/shared/learn.ts'
-import type { ChatItem, Proposal, ProposalOption } from '../../../packages/shared/mixer.ts'
+import {
+  isFree,
+  type ChatItem,
+  type Proposal,
+  type ProposalOption,
+} from '../../../packages/shared/mixer.ts'
 import { Change } from './History.tsx'
 import { Quick } from './Report.tsx'
 import { api, applyProposal, tryCall, undo, useStore } from './store.ts'
@@ -109,6 +114,7 @@ function Item({ i, last, precise, ai, learn }: ItemProps) {
     <li className={`say ${i.role}`}>
       {i.who && <small className="dim">{i.who}</small>}
       {rule && <small className="dim">AI 없이 진단</small>}
+      {i.model && <small className="dim">{i.model}</small>}
       {i.text && <p>{i.text}</p>}
       {rule?.targets && (
         <div className="banks">
@@ -183,6 +189,7 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
     // 받아 주지 않았으면 쓴 글을 돌려준다
     if ((await tryCall(api.ask(question, precise).then(() => true))) !== true) setText(question)
   }
+  const slot = precise ? ai.precise : ai.fast
   const ready = !!(ai.fast || ai.precise)
   const admin = useStore((s) => s.me?.role === 'admin')
   return (
@@ -274,8 +281,8 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
             </button>
           </div>
           <small className={spent >= ai.monthlyLimit * 0.8 ? 'warn' : 'dim'}>
-            {(precise ? ai.precise : ai.fast)?.model} · 이번 달 ${spent.toFixed(2)} / $
-            {ai.monthlyLimit}
+            {slot?.model}
+            {slot && isFree(slot) && '(무료)'} · 이번 달 ${spent.toFixed(2)} / ${ai.monthlyLimit}
           </small>
         </form>
       ) : (

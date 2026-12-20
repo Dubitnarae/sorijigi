@@ -75,6 +75,8 @@ for (let n = 0; n < CASES.length; n++) {
   })
   const assistant = new Assistant({
     db,
+    appDb: db,
+    log: () => {},
     engine,
     client: () => client,
     analysis: () => analysis,
@@ -88,6 +90,7 @@ for (let n = 0; n < CASES.length; n++) {
   assistant.save({
     fast: { provider: provider as Provider, model, price: [Number(priceIn), Number(priceOut)] },
     precise: null,
+    backups: [],
     monthlyLimit: 10,
     hideNames: false,
     note: '',

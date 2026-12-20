@@ -11,7 +11,7 @@ import { About } from './About.tsx'
 import { AiSetup } from './AiSetup.tsx'
 import { Remote } from './Remote.tsx'
 import { Schedule } from './Service.tsx'
-import { api, ask, toast, tryCall, useStore } from './store.ts'
+import { api, ask, download, toast, tryCall, useStore } from './store.ts'
 
 function StripRow({ id }: { id: string }) {
   const saved = useStore((s) => s.shared.strips.find((x) => x.id === id))
@@ -190,12 +190,7 @@ function Backup() {
       <button
         onClick={async () => {
           const json = await tryCall(api.exportAll())
-          if (!json) return
-          const a = document.createElement('a')
-          a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
-          a.download = `소리지기_설정_${new Date().toLocaleDateString('sv')}.json`
-          a.click()
-          URL.revokeObjectURL(a.href)
+          if (json) download('소리지기_설정', json)
         }}
       >
         내보내기
@@ -222,6 +217,29 @@ function Backup() {
           />
         </label>
       )}
+    </section>
+  )
+}
+
+/** 교회 PC 의 기록을 개발하는 컴퓨터로 옮길 때 */
+function LogExport() {
+  if (!useStore((s) => s.me?.local)) return null
+  return (
+    <section className="card">
+      <h3>문제 기록</h3>
+      <p className="dim">
+        오류, 믹서 끊김, AI 질문과 답, 바꾼 내용을 이 컴퓨터에 90일 동안 적어 둡니다. 저절로 밖으로
+        보내지는 않습니다. 고칠 것이 있으면 파일로 저장해 개발자에게 주세요. 채널 이름과 대화가 들어
+        있으니 공개된 곳에는 올리지 마세요. API 키와 PIN은 들어가지 않습니다.
+      </p>
+      <button
+        onClick={async () => {
+          const json = await tryCall(api.exportLog())
+          if (json) download('소리지기_기록', json)
+        }}
+      >
+        파일로 저장
+      </button>
     </section>
   )
 }
@@ -256,6 +274,7 @@ export function Settings({ connect }: { connect: React.ReactNode }) {
         <Schedule />
         <Remote />
         <Backup />
+        <LogExport />
         {connect}
       </div>
     </div>

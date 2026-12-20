@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import {
+  BACKUPS_MAX,
   PROVIDERS,
   type AiSettings,
   type AiSlot,
@@ -21,6 +22,9 @@ const PRICES: Record<string, [number, number]> = {
   'claude-haiku-5-5': [0.1, 0.5],
 }
 const UNKNOWN: [number, number] = [15, 75]
+/** 무료로 쓸 수 있는 모델. 한도가 모델마다 따로라 하나가 막히면 다른 하나로 이어진다 */
+const free = (model: string): AiSlot => ({ provider: 'gemini', model, price: [0, 0] })
+const FREE = { fast: free('gemini-3.5-flash-lite'), backups: [free('gemini-3.8-flash')] }
 
 function Key({ provider }: { provider: Provider }) {
   const saved = useStore((s) => s.shared.aiKeys.includes(provider))
@@ -172,6 +176,7 @@ function Slot(p: { name: string; slot: AiSlot | null; onChange: (s: AiSlot | nul
 
 export function AiSetup() {
   const saved = useStore((s) => s.shared.ai)
+  const gemini = useStore((s) => s.shared.aiKeys.includes('gemini'))
   const [draft, setDraft] = useState<AiSettings | null>(null)
   const ai = draft ?? saved
   const set = (patch: Partial<AiSettings>) => setDraft({ ...ai, ...patch })
@@ -185,6 +190,17 @@ export function AiSetup() {
       {ALL.map((p) => (
         <Key key={p} provider={p} />
       ))}
+      <p className="dim">
+        <b>무료로 쓰기</b>: 결제를 연결하지 않은 구글 계정의 Gemini 키를 저장하고 아래 버튼을
+        누르세요. 무료 사용에서는 보낸 내용을 구글이 제품 개선에 쓰고 사람이 볼 수 있어, 채널 이름과
+        메모는 저절로 빼고 보냅니다. 결제를 연결한 계정이면 실제 요금이 나가고 여기에는 0으로
+        보입니다.
+      </p>
+      <p>
+        <button type="button" disabled={!gemini} onClick={() => set(FREE)}>
+          {gemini ? '무료 Gemini 두 모델로 채우기' : '무료로 쓰려면 Gemini 키를 먼저 저장하세요'}
+        </button>
+      </p>
       <Slot name="빠른 모델(평소·예배)" slot={ai.fast} onChange={(fast) => set({ fast })} />
       <Slot
         name="꼼꼼한 모델(리허설·점검)"
@@ -192,8 +208,19 @@ export function AiSetup() {
         onChange={(precise) => set({ precise })}
       />
       <p className="dim">
-        요금은 100만 토큰마다 달러입니다. 모르는 모델은 비싸게 잡아 두니 회사 요금표를 보고 고쳐
-        주세요. 화면의 사용액은 이 값으로 어림한 것입니다.
+        예비 모델을 정해 두면 위 모델이 한도나 장애로 답하지 못할 때 저절로 차례대로 물어봅니다.
+      </p>
+      {[...ai.backups, null].slice(0, BACKUPS_MAX).map((slot, n) => (
+        <Slot
+          key={n}
+          name={`예비 모델 ${n + 1}`}
+          slot={slot}
+          onChange={(next) => set({ backups: ai.backups.toSpliced(n, 1, ...(next ? [next] : [])) })}
+        />
+      ))}
+      <p className="dim">
+        요금은 100만 토큰마다 달러이고, 둘 다 0이면 무료로 봅니다. 모르는 모델은 비싸게 잡아 두니
+        회사 요금표를 보고 고쳐 주세요. 화면의 사용액은 이 값으로 어림한 것입니다.
       </p>
       <p>
         <label>
