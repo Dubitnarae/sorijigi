@@ -5,9 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { WebSocket } from 'ws'
-import type { Alert, ServerMessage, Shared } from '../packages/shared/mixer.ts'
+import type { Alert, ServerMessage, Shared, Values } from '../packages/shared/mixer.ts'
 import { startApp } from '../apps/desktop/src/app.ts'
 import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
+import { formatNode, NODES } from '../apps/desktop/src/mixer/params.ts'
 import { openLog, scrub } from '../apps/desktop/src/log.ts'
 import { startSim, type Sim } from '../tools/x32-sim/sim.ts'
 
@@ -19,14 +20,22 @@ let app: Awaited<ReturnType<typeof startApp>>
 
 async function join1() {
   const ws = new WebSocket(app.url.replace('http', 'ws'), { origin: app.url })
-  const seen = { shared: {} as Shared, alerts: [] as Alert[], ready: false, main: 0 }
+  const seen = {
+    shared: {} as Shared,
+    alerts: [] as Alert[],
+    ready: false,
+    main: 0,
+    ch: [] as number[],
+    values: {} as Values,
+  }
   const waiting = new Map<number, (m: { value?: unknown; error?: string }) => void>()
   let id = 0
   ws.on('message', (raw) => {
     const m: ServerMessage = JSON.parse(String(raw))
     if (m.t === 'shared') seen.shared = m.shared
     if (m.t === 'alerts') seen.alerts = m.alerts
-    if (m.t === 'meters') seen.main = m.meters.main[0]
+    if (m.t === 'meters') Object.assign(seen, { main: m.meters.main[0], ch: m.meters.ch })
+    if (m.t === 'state' || m.t === 'delta') Object.assign(seen.values, m.values)
     if ((m.t === 'state' || m.t === 'delta') && m.status) seen.ready = m.status.phase === 'ready'
     if (m.t === 'reply') waiting.get(m.id)?.(m)
   })
@@ -99,6 +108,38 @@ test('데모에서 한 일은 실제 믹서와 실제 이력에 남지 않고, A
   expect(real.get(VOCAL)).toBeCloseTo(0, 1)
   expect((await back.call('change', [{ address: VOCAL, value: 2 }])).value.ok).toBe(true)
   expect(real.writes.length).toBeGreaterThan(0)
+}, 20_000)
+
+test('데모에서 씬 파일을 열면 그 채널로 바뀌고, 게인을 올리면 레벨도 오른다', async () => {
+  const other = await startSim(0)
+  other.set('/ch/01/config/name', '강대상')
+  other.set('/ch/02/config/name', '')
+  other.set('/ch/17/config/name', '핀마이크')
+  other.set('/headamp/000/gain', 46)
+  const lines = NODES.map((n) => formatNode(n, other.get)!.trim())
+  other.close()
+  const scene = ['#4.0# "시험" "" %000000000 1', ...lines].join('\r\n')
+  const first = await join1()
+  expect((await first.call('loadScene', scene)).error).toContain('데모')
+  const demo = await setDemo(first, true)
+  for (const bad of ['', null, '/ch/01/config "a" 1 RD 1'])
+    expect((await demo.call('loadScene', bad)).error).toContain('씬 파일')
+  const own = { id: 'ch/17', name: '', kind: '설교', grp: '', place: '', memo: '' }
+  await demo.call('saveStrip', own)
+  expect((await demo.call('loadScene', scene)).value).toBe(0)
+  await vi.waitFor(() => expect(demo.seen.values['/ch/17/config/name']).toBe('핀마이크'))
+  await vi.waitFor(() => expect(demo.seen.ready).toBe(true), { timeout: 4000 })
+  expect(demo.seen.values['/headamp/000/gain']).toBeCloseTo(46, 0)
+  expect(demo.seen.shared.strips.filter((s) => s.kind).map((s) => s.id)).toEqual(['ch/17'])
+  // 원래 게인이 높아도 알맞은 레벨에서 시작하고, 이름 없는 채널은 조용하다
+  await vi.waitFor(() => expect(demo.seen.ch[16]).toBeGreaterThan(-30))
+  expect(demo.seen.ch[0]).toBeLessThan(-15)
+  expect(demo.seen.ch[1]).toBeLessThan(-80)
+  const before = { address: '/headamp/000/gain', value: 49 }
+  expect((await demo.call('change', [before], true)).value.ok).toBe(true)
+  await vi.waitFor(() => expect(demo.seen.ch[0]).toBeGreaterThan(-18))
+  const lost = await demo.call('loadScene', scene.replace(/^\/ch\/05\/mix .*$/m, '/ch/05/mix 깨짐'))
+  expect(lost.value).toBe(1)
 }, 20_000)
 
 test('예배 모드에서는 데모를 켤 수 없다', async () => {

@@ -785,6 +785,17 @@ input[type='number'] {
   margin-top: 12px;
 }
 
+/* 파일 이름은 쓰고 나면 비우므로 고르는 단추만 보인다 */
+.alerts .file {
+  display: flex;
+  align-items: center;
+  margin: 0;
+}
+
+.alerts .file input {
+  width: 80px;
+}
+
 dialog {
   max-width: 420px;
   border: 1px solid #6b8fc7;

@@ -161,16 +161,16 @@ export function config({ sql, getSetting, setSetting }: Db) {
       if (data?.app !== 'sorijigi' || !Array.isArray(data.strips))
         throw new Error('소리지기 설정 파일이 아닙니다.')
       // 하나라도 잘못되면 아무것도 바꾸지 않도록 먼저 모두 검사한다
-      const nextLimits = checkLimits(data.limits)
+      const nextLimits = data.limits && checkLimits(data.limits)
       const nextStrips: StripInfo[] = data.strips.map(checkStrip)
-      // 옛 파일에는 시간표와 프리셋이 없다. 그때는 지금 것을 그대로 둔다
+      // 옛 파일에는 시간표와 프리셋이, 채널 맵만 만든 파일에는 한도도 없다. 그때는 지금 것을 그대로 둔다
       const nextSlots = data.slots && checkSlots(data.slots)
       const nextPresets: SavedPreset[] | undefined = data.presets?.map(checkPreset)
       sql.exec('BEGIN')
       try {
         sql.exec('DELETE FROM strips')
         nextStrips.forEach(store)
-        setSetting('limits', JSON.stringify(nextLimits))
+        if (nextLimits) setSetting('limits', JSON.stringify(nextLimits))
         if (nextSlots) setSetting('slots', JSON.stringify(nextSlots))
         if (nextPresets) {
           sql.exec('DELETE FROM presets')

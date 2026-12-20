@@ -101,11 +101,11 @@ export type DiffItem = { address: string; from: Value; to: Value; blocked?: stri
 /** 데모 모드에서 흉내 내는 상황 */
 export const SCENES = {
   normal: '평소',
-  clip: '킥이 찌그러짐',
+  clip: '7번 채널이 찌그러짐',
   feedback: '하울링(삐 소리)',
-  buried: '보컬이 묻힘',
-  dead: '설교 마이크 무신호',
-  nocast: '방송 무음',
+  buried: '보컬이 묻힘(3–6번)',
+  dead: '1번 마이크 무신호',
+  nocast: '방송 무음(버스 16)',
 }
 export type Scene = keyof typeof SCENES
 
@@ -183,6 +183,8 @@ export type Api = {
   /** 가상 믹서로 바꾸거나 실제로 돌아온다. 곧 서버가 다시 열린다 */
   setDemo: (on: boolean) => void
   setScene: (scene: Scene) => void
+  /** 씬 파일 내용으로 가상 믹서를 채운다. 파일에 없던 줄 수를 돌려준다 */
+  loadScene: (text: string) => number
   /** 개발자에게 줄 기록 파일(JSON) */
   exportLog: () => string
   /** 화면에서 난 오류를 기록에 남긴다 */

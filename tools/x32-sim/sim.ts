@@ -1,7 +1,7 @@
 // 가상 믹서: 실물 X32 Compact 대신 OSC 질문에 답한다. 소리는 나지 않는다.
 import dgram from 'node:dgram'
 import { once } from 'node:events'
-import { headamp, two, type Scene, type Value } from '../../packages/shared/mixer.ts'
+import { headamp, headampOf, two, type Scene, type Value } from '../../packages/shared/mixer.ts'
 import { decode, encode, type OscArg } from '../../apps/desktop/src/mixer/osc.ts'
 import { formatNode, LEAVES, writeLeaf } from '../../apps/desktop/src/mixer/params.ts'
 
@@ -22,6 +22,8 @@ export type Sim = {
   get: (address: string) => Value
   /** 믹서 앞에서 손으로 바꾼 것처럼 값을 바꾸고 구독자에게 알린다 */
   set: (address: string, value: Value) => void
+  /** 씬을 부른 것처럼 한꺼번에 바꾸고, 전체를 다시 읽으라고 알린다 */
+  load: (entries: [string, Value][]) => void
   close: () => void
 }
 
@@ -62,7 +64,13 @@ function initialValues() {
 }
 
 /** 시나리오에 맞는 미터 한 장. 실물과 같은 리틀 엔디언 */
-function meterBlob(n: number, scene: Scene, get: Sim['get']): Buffer {
+/** boost 는 처음보다 게인을 올린 만큼(dB). 쓰지 않는 채널이면 undefined */
+function meterBlob(
+  n: number,
+  scene: Scene,
+  get: Sim['get'],
+  boost: (ch: number) => number | undefined,
+): Buffer {
   /** 버스·메인은 페이더와 뮤트를 따라간다 */
   const out = (at: string, db: number) =>
     get(`${at}/mix/on`) ? jitter(db) + Number(get(`${at}/mix/fader`)) : -128
@@ -81,13 +89,11 @@ function meterBlob(n: number, scene: Scene, get: Sim['get']): Buffer {
   }
   const levels = n === 1 ? Array(96).fill(-128) : Array(49).fill(-128)
   if (n === 1) {
-    for (let c = 1; c <= 16; c++) levels[c - 1] = jitter(-20)
+    for (let c = 1; c <= 32; c++) levels[c - 1] = jitter(-20)
     if (scene === 'clip') levels[6] = jitter(0, 1)
     if (scene === 'buried') for (const c of [3, 4, 5, 6]) levels[c - 1] = jitter(-38)
     // 게인을 바꾸면 레벨도 바뀌어야 라인 체크를 연습할 수 있다
-    for (let c = 1; c <= 16; c++)
-      levels[c - 1] +=
-        Number(get(`${headamp(c - 1)}/gain`)) - 25 + Number(get(`/ch/${two(c)}/preamp/trim`))
+    for (let c = 1; c <= 32; c++) levels[c - 1] += boost(c) ?? -Infinity
     if (scene === 'dead') levels[0] = -128
   } else if (n === 2) {
     for (let b = 1; b <= 16; b++) levels[b - 1] = out(`/bus/${two(b)}`, -24)
@@ -116,6 +122,23 @@ export async function startSim(port = 10023): Promise<Sim> {
     }
   }
 
+  // 씬마다 게인이 다르므로, 불러온 때의 게인에서 알맞은 레벨이 나온다고 본다
+  let heads: (number | undefined)[] = []
+  let base: number[] = []
+  const gain = (ch: number) => {
+    const head = heads[ch - 1]
+    const trim = Number(sim.get(`/ch/${two(ch)}/preamp/trim`))
+    return trim + (head === undefined ? 0 : Number(sim.get(`${headamp(head)}/gain`)))
+  }
+  const rebase = () => {
+    const all = Object.fromEntries([...LEAVES.keys()].map((a) => [a, sim.get(a)]))
+    const channels = Array.from({ length: 32 }, (_, i) => i + 1)
+    heads = channels.map((c) => headampOf(all, c))
+    base = channels.map(gain)
+  }
+  const boost = (ch: number) =>
+    sim.get(`/ch/${two(ch)}/config/name`) ? gain(ch) - base[ch - 1] : undefined
+
   const sim: Sim = {
     port: 0,
     scene: 'normal',
@@ -126,18 +149,26 @@ export async function startSim(port = 10023): Promise<Sim> {
       values.set(address, writeLeaf(address, value))
       notify(address)
     },
+    load(entries) {
+      for (const [address, value] of entries) values.set(address, writeLeaf(address, value))
+      rebase()
+      for (const r of remotes.values())
+        sock.send(encode('/-show/prepos/current', [{ t: 'i', v: 0 }]), r.port, r.address)
+    },
     close() {
       clearInterval(timer)
       sock.close()
     },
   }
 
+  rebase()
+
   const timer = setInterval(() => {
     for (const [k, m] of meters) {
       if (m.until < Date.now()) meters.delete(k)
       else
         sock.send(
-          encode(`meters/${m.n}`, [{ t: 'b', v: meterBlob(m.n, sim.scene, sim.get) }]),
+          encode(`meters/${m.n}`, [{ t: 'b', v: meterBlob(m.n, sim.scene, sim.get, boost) }]),
           m.port,
           m.address,
         )

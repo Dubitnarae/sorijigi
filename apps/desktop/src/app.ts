@@ -2,7 +2,7 @@
 // 데모에서 한 일이 실제 이력·스냅샷에 섞이거나 실제 믹서로 나가지 않는다.
 import { openDb, type Db } from './db/db.ts'
 import { NO_LOG } from './log.ts'
-import { startServer, type Options } from './server/server.ts'
+import { DEMO_STRIPS, startServer, type Options } from './server/server.ts'
 import { config } from './state/config.ts'
 import { startSim } from '../../../tools/x32-sim/sim.ts'
 
@@ -19,10 +19,10 @@ async function makeDemo(real: Db) {
     if (value) db.setSetting(key, value)
   }
   db.setSetting('mixerIp', '127.0.0.1')
+  // 씬 파일을 열면 맞지 않으므로 서버가 지운다(DEMO_STRIPS)
   const bus = { grp: '', place: '', memo: '', protected: false }
   const { saveStrip } = config(db)
-  saveStrip({ ...bus, id: 'bus/01', name: '인도자 모니터', kind: '모니터' })
-  saveStrip({ ...bus, id: 'bus/16', name: '유튜브 방송', kind: '방송 송출' })
+  for (const s of DEMO_STRIPS) saveStrip({ ...bus, ...s })
   return { sim, db }
 }
 

@@ -33,6 +33,7 @@ import type { Db } from '../db/db.ts'
 import { NO_LOG, scrub, type Log } from '../log.ts'
 import { ChangeEngine } from '../engine/engine.ts'
 import { X32Client } from '../mixer/client.ts'
+import { readScene } from '../mixer/scene.ts'
 import { discover } from '../mixer/discover.ts'
 import { Analysis } from '../state/analysis.ts'
 import { config } from '../state/config.ts'
@@ -76,6 +77,12 @@ type Peer = { ws: WebSocket; ip: string; me?: Me; session?: Session; seen: boole
 const REPORTER_CAN = new Set<keyof Api>(['report', 'logout', 'logError'])
 /** 화면이 저절로 부르거나 너무 잦아 기록하지 않는 기능. 변경은 변경 이력에 남는다 */
 const QUIET = new Set<keyof Api>(['change', 'history', 'handover', 'logError'])
+
+/** 데모 예시 믹서의 채널 맵 */
+export const DEMO_STRIPS = [
+  { id: 'bus/01', name: '인도자 모니터', kind: '모니터' },
+  { id: 'bus/16', name: '유튜브 방송', kind: '방송 송출' },
+]
 
 export type Options = {
   db: Db
@@ -474,6 +481,20 @@ export async function startServer({
       if (!demo || !Object.hasOwn(SCENES, String(scene))) throw new Error('모르는 상황입니다.')
       demo.scene = scene
       broadcast({ t: 'shared', shared: shared() })
+    },
+    loadScene(who, text) {
+      adminOnly(who)
+      if (!demo) throw new Error('씬 파일은 데모 모드에서만 열 수 있습니다.')
+      const { values, missing } = readScene(text)
+      demo.load(values)
+      assistant.expireAll()
+      // 예시 채널 맵만 치우고, 사람이 가져오거나 고친 것은 둔다
+      for (const d of DEMO_STRIPS) {
+        const now = settings.strips().find((s) => s.id === d.id)
+        if (now?.name === d.name) settings.saveStrip({ ...now, name: '', kind: '' })
+      }
+      broadcast({ t: 'shared', shared: shared() })
+      return missing
     },
     exportLog(who) {
       // 대화와 이름이 들어 있어 암호화되지 않은 Wi-Fi 로는 보내지 않는다

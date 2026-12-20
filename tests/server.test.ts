@@ -119,6 +119,12 @@ test('설정 내보내기·가져오기: 잘못된 파일이면 아무것도 바
   other.strips = []
   expect((await call('importAll', JSON.stringify(other))).error).toBeUndefined()
   expect(JSON.parse((await call('exportAll')).value)).toEqual(other)
+  // 한도가 없는 파일은 지금 한도를 그대로 둔다
+  const map = JSON.stringify({ app: 'sorijigi', strips: [{ ...strip, protected: false }] })
+  expect((await call('importAll', map)).error).toBeUndefined()
+  const after = JSON.parse((await call('exportAll')).value)
+  expect(after.limits.fader).toEqual([4, 2])
+  expect(after.strips).toHaveLength(1)
   other.limits.fader = [99, 2]
   expect((await call('saveLimits', other.limits)).error).toContain('20 dB')
 })

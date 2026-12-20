@@ -17,7 +17,7 @@ import { DetailPage, Mixer, MuteGroups, type View } from './Mixer.tsx'
 import { ServiceButton } from './Service.tsx'
 import { ReportForm, Reports } from './Report.tsx'
 import { Settings, StripMap } from './Setup.tsx'
-import { api, ask, tryCall, undo, useStore } from './store.ts'
+import { api, ask, toast as tell, tryCall, undo, useStore } from './store.ts'
 
 type Tab = '믹서' | '상세' | '점검' | '대화' | '기록' | '채널 맵' | '설정'
 /** 대화 탭은 채팅을 옆에 둘 수 없는 작은 화면에만 나온다 */
@@ -231,6 +231,27 @@ function DemoBar() {
               </option>
             ))}
           </select>
+        </label>
+      )}
+      {me?.role === 'admin' && (
+        <label className="file">
+          우리 교회 씬 파일 열기
+          <input
+            type="file"
+            accept=".scn"
+            onChange={async (e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ''
+              if (!file) return
+              const missing = await tryCall(api.loadScene(await file.text()))
+              if (missing === undefined) return
+              tell(
+                missing
+                  ? `씬을 열었습니다. 파일에 없는 ${missing}줄은 예시 값 그대로입니다.`
+                  : '씬을 열었습니다.',
+              )
+            }}
+          />
         </label>
       )}
       {me?.local && <button onClick={() => tryCall(api.setDemo(false))}>데모 끝내기</button>}

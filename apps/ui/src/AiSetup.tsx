@@ -22,9 +22,8 @@ const PRICES: Record<string, [number, number]> = {
   'claude-haiku-5-5': [0.1, 0.5],
 }
 const UNKNOWN: [number, number] = [15, 75]
-/** 무료로 쓸 수 있는 모델. 한도가 모델마다 따로라 하나가 막히면 다른 하나로 이어진다 */
-const free = (model: string): AiSlot => ({ provider: 'gemini', model, price: [0, 0] })
-const FREE = { fast: free('gemini-3.5-flash-lite'), backups: [free('gemini-3.8-flash')] }
+/** 무료로 쓸 수 있는 모델. gemini-3.8-flash 는 연결 시험이 25초까지 걸려 뺐다(2026-12-20) */
+const FREE: AiSlot = { provider: 'gemini', model: 'gemini-3.5-flash-lite', price: [0, 0] }
 
 function Key({ provider }: { provider: Provider }) {
   const saved = useStore((s) => s.shared.aiKeys.includes(provider))
@@ -197,8 +196,8 @@ export function AiSetup() {
         보입니다.
       </p>
       <p>
-        <button type="button" disabled={!gemini} onClick={() => set(FREE)}>
-          {gemini ? '무료 Gemini 두 모델로 채우기' : '무료로 쓰려면 Gemini 키를 먼저 저장하세요'}
+        <button type="button" disabled={!gemini} onClick={() => set({ fast: FREE })}>
+          {gemini ? '무료 Gemini로 채우기' : '무료로 쓰려면 Gemini 키를 먼저 저장하세요'}
         </button>
       </p>
       <Slot name="빠른 모델(평소·예배)" slot={ai.fast} onChange={(fast) => set({ fast })} />
