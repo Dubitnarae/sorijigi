@@ -5,18 +5,26 @@ import { ROLES, two, type MixerInfo, type Role } from '../../../packages/shared/
 import { Chat } from './Chat.tsx'
 import { History } from './History.tsx'
 import { Login } from './Login.tsx'
-import { Mixer } from './Mixer.tsx'
+import { DetailPage, Mixer, MuteGroups, type View } from './Mixer.tsx'
 import { ServiceButton } from './Service.tsx'
 import { ReportForm, Reports } from './Report.tsx'
 import { Settings, StripMap } from './Setup.tsx'
 import { api, ask, tryCall, undo, useStore } from './store.ts'
 
-type Tab = '믹서' | '대화' | '기록' | '채널 맵' | '설정'
+type Tab = '믹서' | '상세' | '대화' | '기록' | '채널 맵' | '설정'
 /** 대화 탭은 채팅을 옆에 둘 수 없는 작은 화면에만 나온다 */
 const TABS: Record<Role, Tab[]> = {
-  admin: ['믹서', '대화', '기록', '채널 맵', '설정'],
-  volunteer: ['믹서', '대화', '기록'],
+  admin: ['믹서', '상세', '대화', '기록', '채널 맵', '설정'],
+  volunteer: ['믹서', '상세', '대화', '기록'],
   reporter: ['믹서', '대화'],
+}
+const ICONS: Record<Tab, string> = {
+  믹서: 'M6 3v18M12 3v18M18 3v18M3.5 15h5M9.5 8h5M15.5 13h5',
+  상세: 'M3 20h18M3 14c4 0 4-9 8-9s4 12 10 6',
+  대화: 'M4 5h16v11H11l-5 4v-4H4z',
+  기록: 'M12 4a8 8 0 1 1-8 8M4 5v4h4M12 8v4l3 2',
+  '채널 맵': 'M4 6h3M4 12h3M4 18h3M10 6h10M10 12h10M10 18h10',
+  설정: 'M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5M8 14.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5',
 }
 
 /** 마지막 변경 되돌리기. 바꾼 뒤 10초 동안 눈에 띄게 한다 */
@@ -74,6 +82,9 @@ function StatusBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
               aria-pressed={t === tab}
               onClick={() => setTab(t)}
             >
+              <svg viewBox="0 0 24 24" aria-hidden>
+                <path d={ICONS[t]} />
+              </svg>
               {t === '대화' && me.role === 'reporter' ? '신고' : t}
             </button>
           ))}
@@ -99,9 +110,23 @@ function StatusBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
           {me.name} · {ROLES[me.role]}
         </button>
       )}
-      <ServiceButton />
-      {me && me.role !== 'reporter' && <UndoButton />}
     </header>
+  )
+}
+
+/** 어느 탭에서나 보이는 왼쪽 줄. 휴대폰에서는 위쪽 한 줄 */
+function Rail({ mixing }: { mixing: boolean }) {
+  const role = useStore((s) => s.me?.role)
+  const ready = useStore((s) => s.online && s.status?.phase === 'ready')
+  return (
+    <aside className={`rail ${mixing ? 'mixing' : ''}`} aria-label="빠른 조작">
+      {/* 다 읽기 전에는 만질 수 없게 한다 */}
+      <div inert={!ready}>
+        <MuteGroups />
+      </div>
+      <ServiceButton />
+      {role && role !== 'reporter' && <UndoButton />}
+    </aside>
   )
 }
 
@@ -194,6 +219,7 @@ function Alerts() {
 
 export function App() {
   const [tab, setTab] = useState<Tab>('믹서')
+  const [view, setView] = useState<View>({ bank: '', picked: 'ch/01' })
   const phase = useStore((s) => (s.online ? s.status?.phase : undefined))
   const toast = useStore((s) => s.toast)
   const role = useStore((s) => s.me?.role)
@@ -208,18 +234,24 @@ export function App() {
         {toast && <div className="toast">{toast}</div>}
       </>
     )
+  const mixing = shown === '믹서' || shown === '대화' || shown === '상세'
   return (
-    <>
+    <div className="app">
       {service && <div className="service-edge" />}
       <StatusBar tab={shown} setTab={setTab} />
       <Alerts />
       <Reports onAsk={() => setTab('대화')} />
       {/* 다 읽기 전에는 만질 수 없게 한다 */}
       <div className={`with-chat ${shown === '대화' ? 'talking' : ''}`}>
+        <Rail mixing={shown === '믹서' || shown === '상세'} />
         <main inert={phase === 'syncing' && shown !== '설정'} className={phase}>
-          {(shown === '믹서' || shown === '대화') &&
+          {mixing &&
             (phase && phase !== 'offline' ? (
-              <Mixer />
+              shown === '상세' ? (
+                <DetailPage view={view} setView={setView} />
+              ) : (
+                <Mixer view={view} setView={setView} onDetail={() => setTab('상세')} />
+              )
             ) : role === 'admin' ? (
               <Connect />
             ) : (
@@ -243,6 +275,6 @@ export function App() {
           {toast}
         </div>
       )}
-    </>
+    </div>
   )
 }

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { hzText } from '../../../packages/shared/labels.ts'
 import { guessKind, headamp, headampOf, mutedBy, two } from '../../../packages/shared/mixer.ts'
-import { Meter, Slider, Toggle, ValueText } from './controls.tsx'
+import { Meter, SCALES, Slider, Toggle, ValueText } from './controls.tsx'
 import { responseDb, type Band } from './eq.ts'
 import { change, useStore, useValue } from './store.ts'
 
@@ -10,9 +10,12 @@ const ids = (kind: string, from: number, to: number) =>
     kind === 'dca' ? `dca/${from + i}` : `${kind}/${two(from + i)}`,
   )
 const BANKS: Record<string, string[]> = {
-  '채널 1–16': ids('ch', 1, 16),
-  '채널 17–32': ids('ch', 17, 32),
-  '버스(모니터·효과)': ids('bus', 1, 16),
+  '채널 1–8': ids('ch', 1, 8),
+  '채널 9–16': ids('ch', 9, 16),
+  '채널 17–24': ids('ch', 17, 24),
+  '채널 25–32': ids('ch', 25, 32),
+  '버스 1–8': ids('bus', 1, 8),
+  '버스 9–16': ids('bus', 9, 16),
   매트릭스: ids('mtx', 1, 6),
   'DCA(묶음)': ids('dca', 1, 8),
 }
@@ -45,7 +48,8 @@ const useGroups = () => {
   }
   return out
 }
-const isSmall = () => matchMedia('(max-width: 1000px)').matches
+/** style.css 의 휴대폰 배치와 같은 조건 */
+const isPhone = () => matchMedia('(max-width: 700px), (max-height: 500px)').matches
 
 /** 채널 맵에 적은 이름이 있으면 그것을, 없으면 믹서 이름을 쓴다 */
 export const useName = (id: string) =>
@@ -56,7 +60,22 @@ export const useName = (id: string) =>
       '',
   )
 
-function Strip({ id, picked, onPick }: { id: string; picked: boolean; onPick: () => void }) {
+/** 페이더 옆 눈금(dB) */
+const TICKS = [10, 5, 0, -5, -10, -20, -30, -40, -60]
+function Ticks() {
+  return (
+    <div className="ticks" aria-hidden>
+      {TICKS.map((db) => (
+        <span key={db} style={{ '--at': SCALES.fader.toOsc(db) } as React.CSSProperties}>
+          {db}
+        </span>
+      ))}
+      <span style={{ '--at': 0 } as React.CSSProperties}>-∞</span>
+    </div>
+  )
+}
+
+function Strip({ id, picked, onPick }: { id: string; picked?: boolean; onPick?: () => void }) {
   const name = useName(id)
   const color = useValue(`/${id}/config/color`)
   const guarded = useStore((s) => s.shared.strips.some((x) => x.id === id && x.protected))
@@ -67,13 +86,18 @@ function Strip({ id, picked, onPick }: { id: string; picked: boolean; onPick: ()
   const kind = id.split('/')[0]
   const isMain = kind === 'main'
   return (
-    <section className={`strip ${picked ? 'picked' : ''}`}>
-      <button className={`scribble c-${color}`} onClick={onPick} aria-pressed={picked} title={name}>
+    <section className={`strip c-${color} ${picked ? 'picked' : ''} ${isMain ? 'main-strip' : ''}`}>
+      <button
+        className="scribble"
+        disabled={!onPick}
+        onClick={onPick}
+        title={onPick ? `${name} 상세 열기` : name}
+      >
         <small>{isMain ? '메인' : Number(id.split('/')[1])}</small>
         <span>{name || (isMain ? 'LR' : '–')}</span>
       </button>
-      <Toggle address={`${mix}/on`} on="소리 남" off="뮤트" bad={false} />
       <div className="fader">
+        <Ticks />
         <Slider address={`${mix}/fader`} scale="fader" vertical />
         {isMain ? (
           <>
@@ -91,6 +115,7 @@ function Strip({ id, picked, onPick }: { id: string; picked: boolean; onPick: ()
         {guarded && '🔒'}
         {why && why !== '채널 뮤트' && '묶음에서 꺼짐'}
       </small>
+      <Toggle address={`${mix}/on`} on="소리 남" off="뮤트" bad={false} />
     </section>
   )
 }
@@ -111,6 +136,10 @@ function EqGraph({ id, bands }: { id: string; bands: number }) {
       return `${i ? 'L' : 'M'}${i * 4} ${(80 - Math.max(-20, Math.min(20, db)) * 4).toFixed(1)}`
     }).join('')
   })
+  const points = useStore((s) =>
+    Array.from({ length: bands }, (_, i) => s.values[`/${id}/eq/${i + 1}/f`] ?? '').join(),
+  )
+  const xOf = (f: number) => (Math.log10(f / 20) / 3) * 400
   return (
     <svg
       className={`eq ${on ? '' : 'off'}`}
@@ -119,7 +148,7 @@ function EqGraph({ id, bands }: { id: string; bands: number }) {
       aria-label="EQ 곡선: 왼쪽이 저음, 오른쪽이 고음"
     >
       {[100, 1000, 10000].map((f) => {
-        const at = (Math.log10(f / 20) / 3) * 400
+        const at = xOf(f)
         return (
           <g key={f}>
             <line x1={at} x2={at} y1={0} y2={160} />
@@ -130,6 +159,17 @@ function EqGraph({ id, bands }: { id: string; bands: number }) {
         )
       })}
       <line x1={0} x2={400} y1={80} y2={80} />
+      {points.split(',').map(
+        (f, i) =>
+          f && (
+            <g key={i} className={`band b${i + 1}`}>
+              <line x1={xOf(Number(f))} x2={xOf(Number(f))} y1={0} y2={160} />
+              <text x={xOf(Number(f)) + 3} y={11 + (i % 2) * 11}>
+                {i + 1}
+              </text>
+            </g>
+          ),
+      )}
       <path d={path} />
     </svg>
   )
@@ -148,7 +188,7 @@ function EqBand({ at, n }: { at: string; n: number }) {
   const type = useValue(`${at}/type`) as string | undefined
   return (
     <tr>
-      <th>{n}</th>
+      <th className={`band b${n}`}>{n}</th>
       <td>
         <select
           value={type ?? ''}
@@ -261,18 +301,27 @@ function Send({ id, bus }: { id: string; bus: string }) {
   )
 }
 
+const SECTIONS = { input: '입력', eq: '음색(EQ)', sends: '버스로 보내기' }
+type Section = keyof typeof SECTIONS
+
 function Detail({ id }: { id: string }) {
-  const name = useName(id)
-  const [kind, n] = id.split('/')
-  if (kind === 'main' || kind === 'dca') return null
+  const isCh = id.startsWith('ch')
+  const [chosen, setSection] = useState<Section>('input')
+  const section = isCh ? chosen : 'eq'
   return (
     <div className="detail">
-      <h2>
-        {{ ch: '채널', bus: '버스', mtx: '매트릭스' }[kind]} {Number(n)} {name}
-      </h2>
-      {kind === 'ch' && <Input id={id} />}
-      <Eq id={id} bands={kind === 'ch' ? 4 : 6} />
-      {kind === 'ch' && (
+      <div className="sections">
+        {(Object.keys(SECTIONS) as Section[])
+          .filter((s) => isCh || s === 'eq')
+          .map((s) => (
+            <button key={s} aria-pressed={s === section} onClick={() => setSection(s)}>
+              {SECTIONS[s]}
+            </button>
+          ))}
+      </div>
+      {section === 'input' && <Input id={id} />}
+      {section === 'eq' && <Eq id={id} bands={isCh ? 4 : 6} />}
+      {section === 'sends' && (
         <section className="card">
           <h3>버스로 보내는 양(모니터·효과)</h3>
           {ids('bus', 1, 16).map((b) => (
@@ -284,7 +333,7 @@ function Detail({ id }: { id: string }) {
   )
 }
 
-function MuteGroups() {
+export function MuteGroups() {
   return (
     <section className="mutegroups">
       <span>뮤트 그룹</span>
@@ -295,30 +344,105 @@ function MuteGroups() {
   )
 }
 
-export function Mixer() {
+/** 8개씩 묶은 레벨 막대. 누르면 그 묶음을 본다 */
+function Overview(p: {
+  banks: Record<string, string[]>
+  bank?: string
+  onBank: (name: string) => void
+}) {
+  return (
+    <div className="overview">
+      {Object.entries(p.banks).map(([name, list]) => (
+        <button key={name} aria-pressed={name === p.bank} onClick={() => p.onBank(name)}>
+          <div className="minis">
+            {list.map((id) => {
+              const [kind, n] = id.split('/')
+              // DCA 는 소리가 지나가지 않아 레벨이 없다
+              return (
+                kind !== 'dca' && (
+                  <Meter key={id} group={kind as 'ch' | 'bus' | 'mtx'} index={Number(n) - 1} />
+                )
+              )
+            })}
+          </div>
+          <span>{name}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** 무엇을 보고 있는지. 믹서와 상세 탭이 함께 쓴다 */
+export type View = { bank: string; picked: string }
+type ViewProps = { view: View; setView: (v: View) => void }
+
+export function Mixer({ view, setView, onDetail }: ViewProps & { onDetail: () => void }) {
   const banks = { ...useGroups(), ...BANKS }
-  const [chosen, setBank] = useState('')
-  const first = isSmall() ? Object.keys(banks)[0] : Object.keys(BANKS)[0]
+  const first = isPhone() ? Object.keys(banks)[0] : Object.keys(BANKS)[0]
+  // 신고자에게는 상세 탭이 없다
+  const canOpen = useStore((s) => s.me?.role !== 'reporter')
   // 묶음은 채널 맵을 고치면 없어질 수 있다
-  const bank = chosen in banks ? chosen : first
-  const [picked, setPicked] = useState('ch/01')
+  const bank = view.bank in banks ? view.bank : first
   return (
     <div className="mixer">
-      <div className="banks">
-        {Object.keys(banks).map((b) => (
-          <button key={b} aria-pressed={b === bank} onClick={() => setBank(b)}>
-            {b}
-          </button>
-        ))}
-        <MuteGroups />
-      </div>
+      <Overview banks={banks} bank={bank} onBank={(b) => setView({ ...view, bank: b })} />
       <div className="strips">
         {banks[bank].map((id) => (
-          <Strip key={id} id={id} picked={id === picked} onPick={() => setPicked(id)} />
+          <Strip
+            key={id}
+            id={id}
+            picked={id === view.picked}
+            onPick={
+              id.startsWith('dca') || !canOpen
+                ? undefined
+                : () => {
+                    setView({ bank, picked: id })
+                    onDetail()
+                  }
+            }
+          />
         ))}
-        <Strip id="main/st" picked={false} onPick={() => {}} />
+        <Strip id="main/st" />
       </div>
-      <Detail key={picked} id={picked} />
+    </div>
+  )
+}
+
+export function DetailPage({ view, setView }: ViewProps) {
+  const { 'DCA(묶음)': _, ...fixed } = BANKS
+  const banks: Record<string, string[]> = { ...useGroups(), ...fixed }
+  const { picked } = view
+  const bank = banks[view.bank]?.includes(picked)
+    ? view.bank
+    : Object.keys(fixed).find((b) => fixed[b].includes(picked))!
+  const list = banks[bank]
+  const at = list.indexOf(picked)
+  const go = (n: number) => setView({ bank, picked: list[n] })
+  return (
+    <div className="mixer">
+      <Overview
+        banks={banks}
+        bank={bank}
+        onBank={(b) => setView({ bank: b, picked: banks[b][at] ?? banks[b][0] })}
+      />
+      <div className="with-side">
+        <div className="side">
+          <Strip key={picked} id={picked} />
+          <div className="step">
+            <button aria-label="앞 채널" disabled={at === 0} onClick={() => go(at - 1)}>
+              ◀
+            </button>
+            <button
+              aria-label="다음 채널"
+              disabled={at === list.length - 1}
+              onClick={() => go(at + 1)}
+            >
+              ▶
+            </button>
+          </div>
+        </div>
+        <Detail id={picked} />
+      </div>
     </div>
   )
 }

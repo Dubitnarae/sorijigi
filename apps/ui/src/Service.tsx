@@ -4,7 +4,7 @@ import { api, ask, toast, tryCall, useStore } from './store.ts'
 
 const DAYS = [...'일월화수목금토']
 
-/** 상단 버튼. 켜기는 누구나, 끄기는 관리자만 */
+/** 왼쪽 줄 버튼. 켜기는 누구나, 끄기는 관리자만 */
 export function ServiceButton() {
   const on = useStore((s) => s.shared.service)
   const role = useStore((s) => s.me?.role)

@@ -79,7 +79,7 @@ export function Slider(p: {
 
 const CLIP_SHOW_MS = 2000
 
-/** 레벨 막대. -60–0 dB, 찌그러지면 잠시 빨간색 */
+/** 레벨 막대. -60–0 dB, 커질수록 초록→노랑→주황, 찌그러지면 잠시 빨간색 */
 export function Meter({ group, index }: { group: keyof MeterFrame; index: number }) {
   const bar = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -89,7 +89,7 @@ export function Meter({ group, index }: { group: keyof MeterFrame; index: number
       if (!bar.current || db === undefined) return
       const now = performance.now()
       if (db >= 0) clipAt = now
-      bar.current.style.transform = `scaleY(${Math.max(0, Math.min(1, (db + 60) / 60))})`
+      bar.current.style.clipPath = `inset(${Math.max(0, Math.min(100, (-db / 60) * 100))}% 0 0)`
       bar.current.classList.toggle('clip', now - clipAt < CLIP_SHOW_MS)
     })
   }, [group, index])

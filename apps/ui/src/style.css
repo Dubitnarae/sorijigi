@@ -37,14 +37,22 @@ button:disabled {
   cursor: default;
 }
 
+/* 화면 전체를 한 판으로 쓰고 안쪽만 넘긴다 */
+.app {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.app > * {
+  flex: none;
+}
+
 .bar {
-  position: sticky;
-  top: 0;
-  z-index: 2;
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 12px 20px;
+  padding: 4px 16px;
   background: #1d2127;
   border-bottom: 3px solid #d9a441;
 }
@@ -97,7 +105,7 @@ footer {
 }
 
 footer {
-  padding: 8px 20px;
+  padding: 4px 20px;
   text-align: center;
   font-size: 13px;
 }
@@ -122,9 +130,40 @@ select {
   background: #232830;
 }
 
-nav,
-.banks,
-.mutegroups {
+nav {
+  display: flex;
+  gap: 4px;
+}
+
+nav button {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-width: 68px;
+  padding: 6px 8px;
+  border-color: transparent;
+  background: none;
+  color: #a3a9b3;
+  font-size: 13px;
+}
+
+nav svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+nav button[aria-pressed='true'] {
+  background: #2b3340;
+  border-color: transparent;
+  color: #fff;
+}
+
+.banks {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -138,6 +177,8 @@ nav,
 /* 채팅 패널을 뺀 너비에 맞춰 카드 줄 수를 정한다 */
 main {
   container-type: inline-size;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 main.syncing {
@@ -145,14 +186,75 @@ main.syncing {
 }
 
 .mixer {
-  padding: 12px 16px;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 8px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  grid-template: auto minmax(360px, 1fr) / minmax(0, 1fr);
+  gap: 8px;
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  background: #1a1d23;
+  border-right: 1px solid #2a2f37;
+  overflow: auto;
+}
+
+.rail button {
+  padding: 4px;
+  font-size: 14px;
 }
 
 .mutegroups {
-  margin-left: auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.mutegroups span {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  color: #a3a9b3;
+  text-align: center;
+}
+
+.overview,
+.strips,
+.rail,
+.detail {
+  scrollbar-width: thin;
+}
+
+.overview {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+}
+
+.overview button {
+  flex: 1 0 68px;
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.minis {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  height: 56px;
+}
+
+.minis .meter {
+  flex: 0 1 8px;
+  border-radius: 1px;
 }
 
 .strips {
@@ -162,21 +264,24 @@ main.syncing {
 }
 
 .strip {
-  flex: 1 0 60px;
-  max-width: 96px;
+  --c: #8a919c;
+  box-sizing: border-box;
+  flex: 1 0 66px;
+  max-width: 150px;
   display: grid;
+  grid-template-rows: auto minmax(200px, 1fr) auto auto auto;
   gap: 6px;
-  justify-items: stretch;
-  padding: 6px 4px;
+  padding: 4px 2px;
   border-radius: 8px;
   background: #1d2127;
   text-align: center;
 }
 
-.strip:last-child {
+.main-strip {
+  flex-basis: 76px;
   position: sticky;
   right: 0;
-  margin-left: 4px;
+  z-index: 1;
   background: #262c36;
   box-shadow: -6px 0 8px #14161a;
 }
@@ -191,48 +296,94 @@ main.syncing {
   font-size: 14px;
 }
 
-.scribble {
+.strip .scribble {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: center;
   min-height: 52px;
-  overflow: hidden;
-  border-width: 0 0 4px;
-  border-color: #666;
+  border: 2px solid var(--c);
+  background: var(--c);
+  color: #14161a;
+  opacity: 1;
 }
 
 .scribble span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 650;
 }
 
+/* 이름표 색. i 가 붙은 것은 믹서의 반전 색: 어두운 바탕에 색 글자 */
 .c-RD,
 .c-RDi {
-  border-color: #e0564f;
+  --c: #f0716a;
 }
 .c-GN,
 .c-GNi {
-  border-color: #3fae6b;
+  --c: #4cc27b;
 }
 .c-YE,
 .c-YEi {
-  border-color: #e3c341;
+  --c: #e3c341;
 }
 .c-BL,
 .c-BLi {
-  border-color: #4a86e8;
+  --c: #6b9ff2;
 }
 .c-MG,
 .c-MGi {
-  border-color: #c65fd0;
+  --c: #d67fe0;
 }
 .c-CY,
 .c-CYi {
-  border-color: #3fb8c4;
+  --c: #4ac6d2;
 }
 .c-WH,
 .c-WHi {
-  border-color: #e8eaed;
+  --c: #e8eaed;
+}
+
+[class*='i '].strip .scribble {
+  background: #14161a;
+  color: var(--c);
+}
+
+.with-side {
+  display: grid;
+  grid-template: minmax(0, 1fr) / 108px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.side {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.step {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.step button {
+  padding: 0;
+}
+
+.sections {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.sections button {
+  flex: 1;
+  padding: 0 4px;
+}
+
+.detail .eq {
+  max-height: 40vh;
 }
 
 .toggle.on {
@@ -249,7 +400,18 @@ main.syncing {
   display: flex;
   justify-content: center;
   gap: 2px;
-  height: 240px;
+  /* 슬라이더의 원래 길이가 줄 높이를 밀어내지 않게 한다 */
+  contain: size;
+}
+
+/* 좁으면 레벨 막대 대신 슬라이더 여백이 줄게 한다 */
+.fader .meter {
+  flex: none;
+}
+
+.fader input {
+  flex: 0 1 44px;
+  min-width: 36px;
 }
 
 input[type='range'] {
@@ -262,27 +424,32 @@ input[type='range'] {
 
 /* 아래가 -60 dB, 위가 0 dB */
 .meter {
+  position: relative;
   width: 6px;
-  border-radius: 3px;
+  border-radius: 2px;
   background: #0d0f12;
   overflow: hidden;
 }
 
 .meter div {
   height: 100%;
-  transform: scaleY(0);
-  transform-origin: bottom;
-  background: #3fae6b;
+  clip-path: inset(100% 0 0);
+  background: linear-gradient(#ff8a3d 8%, #e3c341 12% 28%, #3fae6b 36%);
 }
 
 .meter div.clip {
   background: #ff4d42;
 }
 
+/* 칸칸이 나뉜 막대로 보이게 하는 줄 */
+.meter::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(transparent 0 4px, #14161a 4px 5px);
+}
+
 .alerts {
-  position: sticky;
-  top: 71px;
-  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -296,10 +463,56 @@ input[type='range'] {
 }
 
 input.vertical {
+  appearance: none;
   writing-mode: vertical-lr;
   direction: rtl;
-  width: 36px;
+  width: 44px;
   height: 100%;
+  margin: 0;
+  background: linear-gradient(#0d0f12, #0d0f12) center / 6px 100% no-repeat;
+}
+
+/* 손잡이 가운데 줄은 채널 색 */
+input.vertical::-webkit-slider-thumb {
+  appearance: none;
+  width: 36px;
+  height: 44px;
+  border: 1px solid #0d0f12;
+  border-radius: 8px;
+  background: linear-gradient(#e4e8ee 46%, var(--c) 46% 54%, #c3c9d2 54%);
+  box-shadow: 0 2px 6px #000a;
+}
+
+input.vertical::-moz-range-thumb {
+  width: 36px;
+  height: 44px;
+  border: 1px solid #0d0f12;
+  border-radius: 8px;
+  background: linear-gradient(#e4e8ee 46%, var(--c) 46% 54%, #c3c9d2 54%);
+}
+
+input.vertical:focus-visible {
+  outline: 2px solid #8fb4f0;
+  border-radius: 8px;
+}
+
+input.vertical:disabled {
+  opacity: 0.5;
+}
+
+/* 손잡이 높이(44px)만큼 위아래를 빼야 눈금이 손잡이 가운데와 맞는다 */
+.ticks {
+  position: relative;
+  flex: 0 0 16px;
+  font-size: 10px;
+  color: #a3a9b3;
+}
+
+.ticks span {
+  position: absolute;
+  right: 0;
+  bottom: calc(22px + var(--at) * (100% - 44px));
+  translate: 0 50%;
 }
 
 .note {
@@ -314,27 +527,12 @@ output {
 }
 
 .detail {
-  display: grid;
-  grid-template-columns: minmax(320px, 1fr) minmax(460px, 1.4fr) minmax(320px, 1fr);
-  gap: 12px;
-  align-items: start;
+  min-width: 0;
+  overflow-y: auto;
 }
 
-.detail h2 {
-  grid-column: 1 / -1;
-  margin: 0;
-}
-
-@container (max-width: 1200px) {
-  .detail {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-
-@container (max-width: 860px) {
-  .detail {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.detail .card {
+  overflow-x: auto;
 }
 
 .card {
@@ -394,6 +592,39 @@ output {
   stroke-width: 2;
 }
 
+.eq .band line {
+  stroke: var(--c);
+  stroke-dasharray: 2 3;
+}
+
+.eq .band text {
+  fill: var(--c);
+  font-weight: 700;
+}
+
+th.band {
+  color: var(--c);
+}
+
+.b1 {
+  --c: #4ac6d2;
+}
+.b2 {
+  --c: #4cc27b;
+}
+.b3 {
+  --c: #d67fe0;
+}
+.b4 {
+  --c: #ff9d5c;
+}
+.b5 {
+  --c: #6b9ff2;
+}
+.b6 {
+  --c: #f0716a;
+}
+
 .eq.off path {
   stroke: #666;
 }
@@ -410,7 +641,8 @@ td {
 }
 
 td input[type='range'] {
-  width: 80px;
+  width: 100%;
+  min-width: 80px;
   display: block;
 }
 
@@ -520,16 +752,16 @@ dialog button {
 }
 
 .with-chat {
+  flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 380px;
-  align-items: start;
+  grid-template: minmax(0, 1fr) / 108px minmax(0, 1fr) 380px;
 }
 
 .chat {
-  position: sticky;
-  top: 71px;
-  height: calc(100vh - 71px);
+  min-height: 0;
   box-sizing: border-box;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   padding: 12px;
@@ -545,7 +777,8 @@ dialog button {
 }
 
 .chat ul {
-  flex: 1;
+  flex: 1 0 160px;
+  height: 0;
   overflow-y: auto;
   list-style: none;
   margin: 12px 0;
@@ -699,8 +932,10 @@ input.vertical {
   touch-action: pan-x;
 }
 
-.small-only {
-  display: none;
+@media (min-width: 1201px) {
+  .small-only {
+    display: none;
+  }
 }
 
 /* 예배 모드: 화면 둘레를 보라색으로 */
@@ -738,13 +973,10 @@ input.vertical {
   border-left: 3px solid #a066e0;
 }
 
-@media (max-width: 1000px) {
-  .small-only {
-    display: revert;
-  }
-
+/* 채팅을 옆에 둘 수 없는 너비(아이패드 포함): 대화 탭으로 본다 */
+@media (max-width: 1200px) {
   .with-chat {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: 108px minmax(0, 1fr);
   }
 
   .with-chat:not(.talking) > .chat,
@@ -753,9 +985,48 @@ input.vertical {
   }
 
   .chat {
-    position: static;
-    height: calc(100dvh - 136px);
     border-left: 0;
+  }
+}
+
+/* 휴대폰 */
+@media (max-width: 700px), (max-height: 500px) {
+  .app {
+    box-sizing: border-box;
+    padding-bottom: calc(68px + env(safe-area-inset-bottom));
+  }
+
+  .with-chat {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  .rail {
+    flex-direction: row;
+    align-items: center;
+    padding: 6px 12px;
+    overflow-x: auto;
+  }
+
+  .rail > * {
+    flex: none;
+  }
+
+  /* 되돌리기가 화면 밖으로 밀리지 않게 뮤트 그룹을 뒤에 둔다 */
+  .rail > div {
+    order: 1;
+  }
+
+  .rail:not(.mixing) > div {
+    display: none;
+  }
+
+  .mutegroups {
+    display: flex;
+    margin: 0;
+  }
+
+  .mutegroups .toggle {
+    min-width: 44px;
   }
 
   .bar {
@@ -769,40 +1040,21 @@ input.vertical {
     display: none;
   }
 
-  /* 묶음 버튼은 한 줄로 두고 옆으로 넘긴다 */
-  .mixer > .banks {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-  }
-
-  .mixer > .banks > *,
-  .mutegroups {
-    flex: none;
-    flex-wrap: nowrap;
-  }
-
-  .alerts {
-    position: static;
-  }
-
   /* 엄지가 닿는 아래쪽에 탭을 둔다 */
   nav {
     position: fixed;
     inset: auto 0 0;
     z-index: 2;
     flex-wrap: nowrap;
-    padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
     background: #1d2127;
     border-top: 1px solid #3a404a;
   }
 
   nav button {
     flex: 1;
-    padding: 0 4px;
-  }
-
-  body {
-    padding-bottom: 72px;
+    min-width: 0;
+    padding: 4px 2px;
   }
 
   .toast {
@@ -810,25 +1062,31 @@ input.vertical {
     width: max-content;
   }
 
-  .mutegroups {
-    margin-left: 0;
-  }
-
   .strip {
-    flex: 1 0 84px;
-    max-width: 120px;
+    flex-basis: 80px;
   }
 
-  .fader {
-    height: 44vh;
-    min-height: 200px;
+  .mixer:has(.with-side) {
+    height: auto;
   }
 
-  input.vertical {
-    width: 48px;
+  .with-side {
+    grid-template: auto 1fr / minmax(0, 1fr);
   }
 
-  .detail > .card {
-    overflow-x: auto;
+  /* 상세에서는 페이더를 빼고 이름·값·뮤트만 한 줄로 */
+  .side {
+    grid-template: auto / minmax(0, 1fr) 100px;
+    align-items: center;
+  }
+
+  .side .strip {
+    max-width: none;
+    grid-template: auto / minmax(0, 1fr) auto auto 72px;
+    align-items: center;
+  }
+
+  .side .fader {
+    display: none;
   }
 }
