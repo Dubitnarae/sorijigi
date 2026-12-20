@@ -168,6 +168,7 @@ export type Api = {
   presetDiff: (id: number) => DiffItem[]
   loadPreset: (id: number) => ChangeResult
   setService: (on: boolean) => void
+  setViewOnly: (on: boolean) => void
   saveSlots: (slots: Slot[]) => void
   handover: () => Handover | null
   /** ai 면 저장된 요약을 AI 가 다시 쓰고, 아니면 오늘 변경을 새로 모은다 */
@@ -227,6 +228,8 @@ export type AiSettings = {
   monthlyLimit: number
   /** 채널 이름·메모·바꾼 사람을 AI 회사에 보내지 않는다 */
   hideNames: boolean
+  /** 예배당·찬양팀 특징처럼 AI 가 늘 알아야 할 것. 사람이 적는다 */
+  note: string
 }
 
 export type Outcome = 'better' | 'same' | 'worse'
@@ -267,6 +270,8 @@ export type Chat = { items: ChatItem[]; busy: boolean; spent: number }
 export type Shared = {
   /** 예배 모드 */
   service: boolean
+  /** 보기만: 누구도 이 프로그램으로 믹서를 바꿀 수 없다 */
+  viewOnly: boolean
   slots: Slot[]
   strips: StripInfo[]
   limits: Limits

@@ -4,6 +4,7 @@ import { label, stripName } from '../../../packages/shared/labels.ts'
 import { ROLES, two, type MixerInfo, type Role } from '../../../packages/shared/mixer.ts'
 import { Chat } from './Chat.tsx'
 import { History } from './History.tsx'
+import { LineCheck } from './LineCheck.tsx'
 import { Login } from './Login.tsx'
 import { DetailPage, Mixer, MuteGroups, type View } from './Mixer.tsx'
 import { ServiceButton } from './Service.tsx'
@@ -11,16 +12,17 @@ import { ReportForm, Reports } from './Report.tsx'
 import { Settings, StripMap } from './Setup.tsx'
 import { api, ask, tryCall, undo, useStore } from './store.ts'
 
-type Tab = '믹서' | '상세' | '대화' | '기록' | '채널 맵' | '설정'
+type Tab = '믹서' | '상세' | '점검' | '대화' | '기록' | '채널 맵' | '설정'
 /** 대화 탭은 채팅을 옆에 둘 수 없는 작은 화면에만 나온다 */
 const TABS: Record<Role, Tab[]> = {
-  admin: ['믹서', '상세', '대화', '기록', '채널 맵', '설정'],
-  volunteer: ['믹서', '상세', '대화', '기록'],
+  admin: ['믹서', '상세', '점검', '대화', '기록', '채널 맵', '설정'],
+  volunteer: ['믹서', '상세', '점검', '대화', '기록'],
   reporter: ['믹서', '대화'],
 }
 const ICONS: Record<Tab, string> = {
   믹서: 'M6 3v18M12 3v18M18 3v18M3.5 15h5M9.5 8h5M15.5 13h5',
   상세: 'M3 20h18M3 14c4 0 4-9 8-9s4 12 10 6',
+  점검: 'M9 4h6v3H9zM9 5H5v16h14V5h-4M8 14l3 3l5-6',
   대화: 'M4 5h16v11H11l-5 4v-4H4z',
   기록: 'M12 4a8 8 0 1 1-8 8M4 5v4h4M12 8v4l3 2',
   '채널 맵': 'M4 6h3M4 12h3M4 18h3M10 6h10M10 12h10M10 18h10',
@@ -239,6 +241,7 @@ export function App() {
   const role = useStore((s) => s.me?.role)
   const needPin = useStore((s) => s.needPin)
   const service = useStore((s) => s.shared.service)
+  const viewOnly = useStore((s) => s.shared.viewOnly)
   // 다른 역할로 다시 들어오면 못 쓰는 탭에 남아 있을 수 있다
   const shown = role && !TABS[role].includes(tab) ? '믹서' : tab
   if (needPin)
@@ -253,6 +256,11 @@ export function App() {
     <div className="app">
       {service && <div className="service-edge" />}
       <StatusBar tab={shown} setTab={setTab} />
+      {viewOnly && (
+        <div className="alerts" role="status">
+          <span>보기만 하는 중 — 이 프로그램으로는 믹서가 바뀌지 않습니다</span>
+        </div>
+      )}
       <Alerts />
       <Reports onAsk={() => setTab('대화')} />
       {/* 다 읽기 전에는 만질 수 없게 한다 */}
@@ -279,6 +287,7 @@ export function App() {
             ) : (
               <p className="page">믹서와 연결되기를 기다리는 중입니다.</p>
             ))}
+          {shown === '점검' && <LineCheck />}
           {shown === '기록' && <History />}
           {shown === '채널 맵' && <StripMap />}
           {shown === '설정' && <Settings connect={<Connect />} />}

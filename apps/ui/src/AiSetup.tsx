@@ -217,6 +217,19 @@ export function AiSetup() {
           채널 이름·메모·바꾼 사람은 AI 회사에 보내지 않기(질문에 직접 쓴 이름은 보내집니다)
         </label>
       </p>
+      <label className="church-note">
+        우리 교회 메모
+        <textarea
+          rows={4}
+          maxLength={1000}
+          value={ai.note}
+          placeholder="예: 예배당이 많이 울림. 설교자는 목소리가 작음. 2부 예배는 밴드, 1부는 피아노만."
+          onChange={(e) => set({ note: e.target.value })}
+        />
+        <small className="dim">
+          AI가 답할 때마다 함께 읽습니다. 위의 “보내지 않기”를 켜면 이 메모도 보내지 않습니다.
+        </small>
+      </label>
       <button
         className="primary"
         disabled={!draft}

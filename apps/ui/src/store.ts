@@ -52,10 +52,11 @@ let store: Store = {
   values: {},
   shared: {
     service: false,
+    viewOnly: false,
     slots: [],
     strips: [],
     limits: DEFAULT_LIMITS,
-    ai: { fast: null, precise: null, monthlyLimit: 0, hideNames: false },
+    ai: { fast: null, precise: null, monthlyLimit: 0, hideNames: false, note: '' },
     aiKeys: [],
   },
   log: [],

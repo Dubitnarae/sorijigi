@@ -130,6 +130,7 @@ export async function startServer({
     },
     onLog: (entry) => broadcast({ t: 'log', entry }),
   })
+  engine.viewOnly = db.getSetting('viewOnly') === 'on'
   const assistant = new Assistant({
     db,
     engine,
@@ -368,6 +369,7 @@ export async function startServer({
 
   const shared = (): Shared => ({
     service: engine.service,
+    viewOnly: engine.viewOnly,
     slots: settings.slots(),
     strips: settings.strips(),
     limits: settings.limits(),
@@ -424,6 +426,12 @@ export async function startServer({
     setService(who, on) {
       if (on !== true) adminOnly(who)
       service.set(on === true)
+    },
+    setViewOnly(who, on) {
+      adminOnly(who)
+      engine.viewOnly = on === true
+      db.setSetting('viewOnly', engine.viewOnly ? 'on' : 'off')
+      broadcast({ t: 'shared', shared: shared() })
     },
     saveSlots(who, slots) {
       adminOnly(who)

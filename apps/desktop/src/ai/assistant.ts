@@ -42,7 +42,14 @@ const ROUNDS = 8
 const HISTORY_TURNS = 20
 const CHAT_KEEP = 200
 const QUESTION_MAX = 500
-const NO_AI: AiSettings = { fast: null, precise: null, monthlyLimit: 10, hideNames: false }
+const NO_AI: AiSettings = {
+  fast: null,
+  precise: null,
+  monthlyLimit: 10,
+  hideNames: false,
+  note: '',
+}
+const NOTE_MAX = 1000
 
 /** 키를 저장할 때 잠그고 쓸 때 푼다(Electron safeStorage) */
 export type Secret = { seal: (text: string) => string; open: (sealed: string) => string }
@@ -89,7 +96,7 @@ export class Assistant {
 
   constructor(deps: Deps) {
     this.#d = deps
-    this.#settings = JSON.parse(deps.db.getSetting('ai') ?? 'null') ?? NO_AI
+    this.#settings = { ...NO_AI, ...JSON.parse(deps.db.getSetting('ai') ?? 'null') }
     this.#items = deps.db.sql
       .prepare('SELECT data FROM chat ORDER BY id')
       .all()
@@ -115,6 +122,9 @@ export class Assistant {
       precise: s.precise && checkSlot(s.precise),
       monthlyLimit: s.monthlyLimit,
       hideNames: s.hideNames === true,
+      note: String(s.note ?? '')
+        .trim()
+        .slice(0, NOTE_MAX),
     }
     this.#d.db.setSetting('ai', JSON.stringify(this.#settings))
   }
@@ -337,6 +347,7 @@ export class Assistant {
         service: this.#d.engine.service,
         limits: this.#d.limits(),
         strips: usedStrips(c.real, c.strips, c.hideNames),
+        note: c.hideNames ? '' : this.#settings.note,
       }),
       history: this.#history(JSON.stringify(overview(c))),
       tools: TOOLS,

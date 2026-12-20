@@ -508,6 +508,11 @@ input[type='range'] {
   background: #ff4d42;
 }
 
+/* 꺼진 채널: 들어오는 소리만 있고 나가지 않는다 */
+.silenced .meter div {
+  filter: grayscale(1);
+}
+
 /* 칸칸이 나뉜 막대로 보이게 하는 줄 */
 .meter::after {
   content: '';
@@ -1166,4 +1171,31 @@ input.vertical {
   .side .pan {
     display: none;
   }
+}
+
+.linecheck td.check {
+  font-weight: 700;
+}
+
+.check.none {
+  color: #a3a9b3;
+}
+
+.check.ok {
+  color: #5fd08d;
+}
+
+.check.low,
+.check.high {
+  color: #ffb454;
+}
+
+.check.clip {
+  color: #ff7a70;
+}
+
+.church-note {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
 }

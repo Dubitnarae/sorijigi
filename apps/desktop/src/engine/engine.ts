@@ -64,6 +64,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 export class ChangeEngine {
   /** 예배 모드 */
   service = false
+  /** 보기만: 믹서에 아무것도 쓰지 않는다. 제안 카드는 볼 수 있게 #check 가 아니라 #apply 에서 막는다 */
+  viewOnly = false
   #deps: Deps
   #line: Promise<unknown> = Promise.resolve()
   /** 주소마다 최근 30초의 변경: 언제, 바뀌기 전 값 */
@@ -133,6 +135,8 @@ export class ChangeEngine {
   }
 
   async #apply(req: Request): Promise<ChangeResult> {
+    if (this.viewOnly)
+      return refuse('지금은 보기만 하는 상태입니다. 관리자가 설정에서 풀어야 바꿀 수 있습니다.')
     const checked = await this.#check(req)
     if (!checked.ok) return refuse(checked.text, checked.need)
     const { client, items, question } = checked

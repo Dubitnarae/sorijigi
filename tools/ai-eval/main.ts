@@ -90,6 +90,7 @@ for (let n = 0; n < CASES.length; n++) {
     precise: null,
     monthlyLimit: 10,
     hideNames: false,
+    note: '',
   })
   while (client.status.phase !== 'ready') await wait(50)
   await wait(METER_MS)

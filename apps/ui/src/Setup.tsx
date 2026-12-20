@@ -226,6 +226,23 @@ function Backup() {
   )
 }
 
+/** 처음 도입할 때나 구경시킬 때: 값과 레벨은 보이지만 아무도 믹서를 바꾸지 못한다 */
+function ViewOnly() {
+  const on = useStore((s) => s.shared.viewOnly)
+  return (
+    <section className="card">
+      <h3>보기만</h3>
+      <p className="dim">
+        켜면 이 프로그램과 원격 기기에서 믹서를 바꿀 수 없습니다(급한 뮤트도 안 됨). 처음 믹서에
+        붙여 볼 때 쓰세요. 믹서 본체와 X32-Edit는 그대로 됩니다.
+      </p>
+      <button aria-pressed={on} onClick={() => tryCall(api.setViewOnly(!on))}>
+        {on ? '보기만 켜짐 — 누르면 풀기' : '보기만 켜기'}
+      </button>
+    </section>
+  )
+}
+
 export function Settings({ connect }: { connect: React.ReactNode }) {
   return (
     <div className="page two">
@@ -235,6 +252,7 @@ export function Settings({ connect }: { connect: React.ReactNode }) {
       </div>
       <div>
         <About />
+        <ViewOnly />
         <Schedule />
         <Remote />
         <Backup />

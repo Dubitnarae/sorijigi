@@ -80,6 +80,7 @@ const settings = (provider: Provider): AiSettings => ({
   precise: null,
   monthlyLimit: 10,
   hideNames: false,
+  note: '',
 })
 const use = async (provider: Provider = 'claude', patch: Partial<AiSettings> = {}) => {
   expect((await call('saveAiKey', provider, 'sk-test')).error).toBeUndefined()
@@ -306,20 +307,20 @@ test('이름 숨기기를 켜면 믹서·채널 맵 이름과 바꾼 사람이 �
     ...card([{ address: VOCAL, value: '30' }]).calls!,
   ]
   brain = (turn) => (turn % 2 ? { calls: tools } : { text: '네' })
-  await use()
+  await use('claude', { note: '울림이 큰 예배당' })
   await ask('소리가 작아요')
   const before = JSON.stringify(ai.requests.map((r) => r.body))
-  for (const name of ['김철수', '철수자리', '영희메모', '방송실 PC', '스네어'])
+  for (const name of ['김철수', '철수자리', '영희메모', '방송실 PC', '스네어', '울림이 큰 예배당'])
     expect(before).toContain(name)
 
   await call('newChat')
   ai.requests.length = 0
-  await call('saveAi', { ...settings('claude'), hideNames: true })
+  await call('saveAi', { ...settings('claude'), hideNames: true, note: '울림이 큰 예배당' })
   await ask('소리가 작아요')
   const after = JSON.stringify(
     ai.requests.map((r) => [r.body.system.split('## 증상 사전')[0], r.body.messages]),
   )
-  for (const name of ['김철수', '철수자리', '영희메모', '방송실 PC'])
+  for (const name of ['김철수', '철수자리', '영희메모', '방송실 PC', '울림이 큰 예배당'])
     expect(after).not.toContain(name)
   expect(after).toContain('싱어')
   expect(ai.requests[1].results[2]).toContain('6 dB')

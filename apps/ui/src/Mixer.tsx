@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { hzText } from '../../../packages/shared/labels.ts'
 import { guessKind, headamp, headampOf, mutedBy, two } from '../../../packages/shared/mixer.ts'
+import { EQ_STARTS, eqStart } from '../../../packages/shared/soundcheck.ts'
 import { Meter, SCALES, Slider, Toggle, ValueText } from './controls.tsx'
 import { responseDb, type Band } from './eq.ts'
-import { change, useStore, useValue } from './store.ts'
+import { ask, change, toast, useStore, useValue } from './store.ts'
 
 const ids = (kind: string, from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, i) =>
@@ -94,9 +95,10 @@ function Strip(p: {
   const fader = bus ? `${mix}/${bus}/level` : `${mix}/fader`
   const kind = id.split('/')[0]
   const isMain = kind === 'main'
+  const off = useValue(`${mix}/on`) === false
   return (
     <section
-      className={`strip c-${color} ${p.picked ? 'picked' : ''} ${p.main ? 'main-strip' : ''}`}
+      className={`strip c-${color} ${p.picked ? 'picked' : ''} ${p.main ? 'main-strip' : ''} ${off || why ? 'silenced' : ''}`}
     >
       <button
         className="scribble"
@@ -239,12 +241,52 @@ function EqBand({ at, n }: { at: string; n: number }) {
   )
 }
 
+/** 악기별 EQ 시작점. 네 칸을 모두 바꾸므로 먼저 묻는다 */
+function EqStart({ id }: { id: string }) {
+  const mixerName = useName(id)
+  const saved = useStore((s) => s.shared.strips.find((x) => x.id === id)?.kind)
+  const max = useStore((s) => s.shared.limits.eqGain[s.shared.service ? 1 : 0])
+  const values = useStore((s) => s.values)
+  const [chosen, setChosen] = useState('')
+  const guess = saved || guessKind(mixerName)
+  const kind = chosen || (guess in EQ_STARTS ? guess : '')
+  const put = async () => {
+    const { items, short } = eqStart(values, id, kind, max)
+    const cut = EQ_STARTS[kind].hpf ? '와 저음 잘라내기' : ''
+    if (
+      !(await ask(
+        `지금 EQ 네 칸${cut}를 “${kind}” 시작점으로 바꿉니다. 되돌리기로 돌아올 수 있습니다.`,
+      ))
+    )
+      return
+    if ((await change(items)) && short)
+      toast(`한 번에 ${max} dB까지만 움직여 아직 덜 바뀌었습니다. 잠시 뒤 한 번 더 눌러 주세요.`)
+  }
+  return (
+    <div className="banks">
+      <label>
+        시작점{' '}
+        <select value={kind} onChange={(e) => setChosen(e.target.value)}>
+          <option value="">고르기</option>
+          {Object.keys(EQ_STARTS).map((k) => (
+            <option key={k}>{k}</option>
+          ))}
+        </select>
+      </label>
+      <button disabled={!kind} onClick={put}>
+        넣기
+      </button>
+    </div>
+  )
+}
+
 function Eq({ id, bands }: { id: string; bands: number }) {
   return (
     <section className="card">
       <h3>
         음색 조절(EQ) <Toggle address={`/${id}/eq/on`} on="켜짐" off="꺼짐" />
       </h3>
+      {id.startsWith('ch') && <EqStart key={id} id={id} />}
       <EqGraph id={id} bands={bands} />
       <table>
         <thead>

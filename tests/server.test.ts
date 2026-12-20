@@ -123,6 +123,21 @@ test('설정 내보내기·가져오기: 잘못된 파일이면 아무것도 바
   expect((await call('saveLimits', other.limits)).error).toContain('20 dB')
 })
 
+test('보기만은 껐다 켜도 이어지고 화면의 변경을 막는다', async () => {
+  db.setSetting('mixerIp', '127.0.0.1')
+  await start()
+  await (await join1()).call('setViewOnly', true)
+  server.close()
+  await start()
+  const { seen, call } = await join1()
+  await ready(seen)
+  const mute = [{ address: '/ch/03/mix/on', value: false }]
+  expect((await call('change', mute)).value).toMatchObject({ ok: false, need: 'no' })
+  expect(sim.writes).toEqual([])
+  await call('setViewOnly', false)
+  expect((await call('change', mute)).value.ok).toBe(true)
+})
+
 test('다른 웹사이트에서는 붙을 수 없고, 화면 폴더 밖의 파일은 내주지 않는다', async () => {
   await start()
   const bad = new WebSocket(server.url.replace('http', 'ws'), { origin: 'https://example.com' })
