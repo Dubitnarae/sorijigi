@@ -13,7 +13,8 @@ export function faderToDb(f: number): number {
   return f > 0 ? 480 * f - 90 : -Infinity
 }
 
-export function dbToFader(db: number): number {
+/** 채널 페이더는 1024눈금, 센드는 161눈금 */
+export function dbToFader(db: number, steps = 1024): number {
   const f =
     db >= -10
       ? (db + 30) / 40
@@ -22,7 +23,7 @@ export function dbToFader(db: number): number {
         : db >= -60
           ? (db + 70) / 160
           : (db + 90) / 480
-  return snap(f, 1024)
+  return snap(f, steps)
 }
 
 // 주소 이름은 mix/on 이라 뮤트와 반대다
@@ -45,3 +46,4 @@ export const hpfFreq = log(20, 400, 101)
 export const eqGain = linear(-15, 15, 121)
 export const trim = linear(-18, 18, 145)
 export const headampGain = linear(-12, 60, 145)
+export const pan = linear(-100, 100, 101)

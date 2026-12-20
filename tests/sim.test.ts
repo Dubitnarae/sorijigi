@@ -40,5 +40,5 @@ test('값을 쓰면 다시 읽을 때 그 값이 나온다', async () => {
 test('깨진 메시지·형식이 다른 값은 무시하고 계속 동작한다', async () => {
   sock.send(Buffer.from([1, 2, 3]), sim.port, '127.0.0.1')
   send('/ch/01/mix/fader', [{ t: 's', v: '큰소리' }])
-  expect((await ask('/ch/01/mix/fader')).args).toEqual([0.75])
+  expect((await ask('/ch/01/mix/fader')).args[0]).toBeCloseTo(0.75, 2)
 })

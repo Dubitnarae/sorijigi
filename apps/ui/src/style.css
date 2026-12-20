@@ -16,13 +16,91 @@ body {
   margin: 0;
 }
 
-main {
-  min-height: 100vh;
+button,
+input {
+  font: inherit;
+  color: inherit;
+  min-height: 44px;
+  border: 1px solid #3a404a;
+  border-radius: 8px;
+  background: #232830;
+  padding: 0 16px;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.bar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 20px;
+  background: #1d2127;
+  border-bottom: 3px solid #d9a441;
+}
+
+.bar.ready {
+  border-color: #3fae6b;
+}
+
+.bar.offline,
+.bar.app {
+  border-color: #e0564f;
+}
+
+.dim,
+footer {
+  color: #a3a9b3;
+}
+
+.warn {
+  color: #ffb454;
+}
+
+.connect {
+  max-width: 480px;
+  margin: 48px auto;
   display: grid;
-  place-content: center;
-  text-align: center;
+  gap: 16px;
+}
+
+.connect form {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+
+.connect label {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+}
+
+table {
+  margin: 16px auto;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 6px 16px;
+  text-align: left;
+  border-bottom: 1px solid #2a2f37;
+}
+
+tr.muted td {
+  color: #ff8a80;
 }
 
 footer {
-  color: #a3a9b3;
+  padding: 12px 20px;
+  text-align: center;
 }

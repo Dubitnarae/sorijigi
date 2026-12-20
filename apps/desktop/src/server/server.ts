@@ -1,0 +1,158 @@
+// 앱 내부 서버: 화면 파일을 내주고, 믹서 상태를 WebSocket 으로 보낸다. 지금은 이 PC 에서만 접속된다.
+import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { isIPv4 } from 'node:net'
+import { once } from 'node:events'
+import { extname, join, normalize } from 'node:path'
+import { WebSocketServer, type WebSocket } from 'ws'
+import type {
+  ClientMessage,
+  MixerStatus,
+  ServerMessage,
+  Values,
+} from '../../../../packages/shared/mixer.ts'
+import type { Db } from '../db/db.ts'
+import { X32Client } from '../mixer/client.ts'
+import { discover } from '../mixer/discover.ts'
+
+const FLUSH_MS = 50 // 바뀐 값을 모아서 보내는 간격
+const REFIND_MS = 10_000
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.woff2': 'font/woff2',
+  '.svg': 'image/svg+xml',
+}
+
+type Options = {
+  db: Db
+  uiDir: string
+  port: number
+  /** 개발 서버처럼 주소가 다른 화면을 허용할 때 */
+  devOrigin?: string
+  mixerPort?: number
+  find?: typeof discover
+}
+
+export async function startServer({
+  db,
+  uiDir,
+  port,
+  devOrigin,
+  mixerPort,
+  find = discover,
+}: Options) {
+  let client: X32Client | undefined
+  let newStatus: MixerStatus | undefined
+  let newValues: Values = {}
+  let offlineSince = performance.now()
+
+  const http = createServer(async (req, res) => {
+    try {
+      const path = normalize(decodeURIComponent(new URL(req.url!, 'http://x').pathname))
+      const file = join(uiDir, path.endsWith('\\') || path.endsWith('/') ? 'index.html' : path)
+      const body = await readFile(file)
+      res.writeHead(200, {
+        'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
+        'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'",
+      })
+      res.end(body)
+    } catch {
+      res.writeHead(404).end()
+    }
+  })
+  http.listen(port, '127.0.0.1')
+  await once(http, 'listening')
+  const url = `http://127.0.0.1:${(http.address() as { port: number }).port}`
+
+  // 다른 웹사이트가 이 PC 의 서버에 몰래 붙지 못하게 출처를 확인한다
+  const wss = new WebSocketServer({
+    server: http,
+    maxPayload: 1 << 20,
+    verifyClient: ({ origin }: { origin: string }) => origin === url || origin === devOrigin,
+  })
+  const send = (ws: WebSocket, msg: ServerMessage) => ws.send(JSON.stringify(msg))
+  const broadcast = (msg: ServerMessage) => {
+    for (const ws of wss.clients) if (ws.readyState === ws.OPEN) send(ws, msg)
+  }
+  const fullState = (): ServerMessage => ({
+    t: 'state',
+    status: client?.status ?? null,
+    values: Object.fromEntries(client?.values ?? []),
+  })
+
+  function connect(host: string) {
+    client?.close()
+    newStatus = undefined
+    newValues = {}
+    offlineSince = performance.now()
+    client = new X32Client(host, mixerPort)
+    client.on('status', (s) => {
+      if (s.phase === 'offline') offlineSince = performance.now()
+      newStatus = s
+    })
+    client.on('change', (v) => Object.assign(newValues, v))
+    db.setSetting('mixerIp', host)
+    broadcast(fullState())
+  }
+
+  /** 믹서 주소를 모르거나 바뀌었을 때: 딱 한 대만 보이면 그 믹서에 붙는다 */
+  async function refind() {
+    const before = client
+    const mixers = await find()
+    // 찾는 사이 사람이 연결했거나 저절로 돌아왔으면 그대로 둔다
+    if (closed || client !== before || (client && client.status.phase !== 'offline')) return
+    if (mixers.length === 1 && mixers[0].ip !== client?.status.host) connect(mixers[0].ip)
+    else broadcast({ t: 'found', mixers })
+  }
+
+  wss.on('connection', (ws) => {
+    send(ws, fullState())
+    ws.on('error', () => {})
+    ws.on('message', async (raw) => {
+      let msg: ClientMessage
+      try {
+        msg = JSON.parse(String(raw))
+      } catch {
+        return
+      }
+      if (msg?.t === 'connect') {
+        if (isIPv4(msg.host)) connect(msg.host)
+        else send(ws, { t: 'error', text: '주소는 192.168.0.10 처럼 숫자로 적어 주세요.' })
+      } else if (msg?.t === 'search') {
+        const mixers = await find()
+        if (ws.readyState === ws.OPEN) send(ws, { t: 'found', mixers })
+      }
+    })
+  })
+
+  const flush = setInterval(() => {
+    if (!newStatus && !Object.keys(newValues).length) return
+    broadcast({ t: 'delta', status: newStatus, values: newValues })
+    newStatus = undefined
+    newValues = {}
+  }, FLUSH_MS)
+  const watch = setInterval(() => {
+    const lost = !client || client.status.phase === 'offline'
+    if (lost && performance.now() - offlineSince >= REFIND_MS) void refind()
+  }, REFIND_MS)
+  let closed = false
+
+  const saved = db.getSetting('mixerIp')
+  if (saved) connect(saved)
+  else void refind()
+
+  return {
+    url,
+    close() {
+      closed = true
+      clearInterval(flush)
+      clearInterval(watch)
+      client?.close()
+      for (const ws of wss.clients) ws.terminate()
+      wss.close()
+      http.close()
+    },
+  }
+}
