@@ -37,6 +37,7 @@ import { readScene } from '../mixer/scene.ts'
 import { discover } from '../mixer/discover.ts'
 import { Analysis } from '../state/analysis.ts'
 import { config } from '../state/config.ts'
+import { gainsIn, precheck } from '../state/precheck.ts'
 import { ServiceMode } from '../state/service.ts'
 import { summarize } from '../state/summary.ts'
 import { naming } from '../ai/tools.ts'
@@ -441,6 +442,25 @@ export async function startServer({
     restore(who, id) {
       const name = engine.snapshots().find((s) => s.id === Number(id))?.reason
       return engine.restore(who, `복원: ${name}`, engine.diff(who, Number(id)))
+    },
+    async precheck() {
+      if (client?.status.phase !== 'ready')
+        throw new Error('믹서와 연결된 뒤에 점검할 수 있습니다.')
+      const scene = await client.scene()
+      const base: { at: number; gains: Values } | null = JSON.parse(
+        db.getSetting('gainBase') ?? 'null',
+      )
+      const values = Object.fromEntries(client.values)
+      return {
+        scene,
+        baseAt: base?.at ?? null,
+        findings: precheck(values, settings.strips(), base?.gains),
+      }
+    },
+    saveGains(who) {
+      adminOnly(who)
+      const gains = gainsIn(engine.current())
+      db.setSetting('gainBase', JSON.stringify({ at: Date.now(), gains }))
     },
     presets: () => settings.presets(),
     savePreset(who, name, scope) {

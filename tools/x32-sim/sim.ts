@@ -211,6 +211,10 @@ export async function startSim(port = 10023): Promise<Sim> {
       return
     }
 
+    if (address === '/-show/prepos/current' && !args.length)
+      return reply(address, [{ t: 'i', v: 0 }])
+    if (address === '/-show/showfile/scene/000/name') return reply(address, texts('가상 믹서'))
+
     const current = values.get(address)
     if (!current) return
     if (args.length === 0) return reply(address, [current])

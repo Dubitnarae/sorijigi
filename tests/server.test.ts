@@ -154,3 +154,22 @@ test('다른 웹사이트에서는 붙을 수 없고, 화면 폴더 밖의 파�
   for (const p of ['/..%2fsorijigi-secret.txt', '/..%5csorijigi-secret.txt', '/%00', '/없음'])
     expect((await fetch(server.url + p)).status, p).toBe(404)
 })
+
+test('예배 전 점검은 저장한 게인과 견주고 믹서에 쓰지 않는다', async () => {
+  db.setSetting('mixerIp', '127.0.0.1')
+  await start()
+  const { seen, call } = await join1()
+  await ready(seen)
+  expect((await call('precheck')).value).toEqual({
+    scene: '00 가상 믹서',
+    baseAt: null,
+    findings: [],
+  })
+  await call('saveGains')
+  sim.set('/headamp/000/gain', 40)
+  await vi.waitFor(() => expect(seen.values['/headamp/000/gain']).toBeCloseTo(40, 1))
+  const { value } = await call('precheck')
+  expect(value.baseAt).toBeGreaterThan(0)
+  expect(value.findings).toHaveLength(1)
+  expect(sim.writes).toEqual([])
+})

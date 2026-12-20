@@ -80,6 +80,10 @@ export type LogEntry = {
 /** confirm: 한 번 더 확인하고 confirmed 로 다시 보내면 된다 */
 export type ChangeResult =
   { ok: true; entry: LogEntry | null } | { ok: false; need: 'confirm' | 'no'; text: string }
+/** 예배 전 점검에서 찾은 것. bad 가 아니면 알아 두면 되는 것 */
+export type Finding = { bad: boolean; text: string }
+/** scene 은 마지막으로 부른 씬(읽지 못하면 빈 글), baseAt 은 게인 기준을 저장한 때 */
+export type Precheck = { scene: string; baseAt: number | null; findings: Finding[] }
 export type Snapshot = { id: number; at: number; reason: string }
 /** 프리셋에 담는 범위 */
 export const SCOPES = {
@@ -172,6 +176,10 @@ export type Api = {
   takeSnapshot: (name: string) => void
   diff: (snapshotId: number) => DiffItem[]
   restore: (snapshotId: number) => ChangeResult
+  /** 예배 전 점검. 믹서 값을 읽기만 한다 */
+  precheck: () => Precheck
+  /** 지금 게인을 예배 전 점검의 기준으로 저장한다 */
+  saveGains: () => void
   presets: () => Preset[]
   /** 같은 이름이 있으면 덮어쓴다 */
   savePreset: (name: string, scope: Scope) => void

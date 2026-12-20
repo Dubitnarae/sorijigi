@@ -1,5 +1,14 @@
 // 배우기 모드의 설명. 인터넷이 없어도 보이고, 더 자세한 것은 소리길 매뉴얼로 잇는다.
+import type { Symptom } from './mixer.ts'
+
 const MANUAL = 'https://dubitnarae.github.io/sorigil/#/'
+/** 믹서로는 알 수 없는 것(전원, 배터리, 마이크 위치)을 차례로 짚어 주는 소리길 화면 */
+export const CHECKLIST = `${MANUAL}check`
+export const WIRELESS = `${MANUAL}trouble/wireless-drop`
+export const GUIDES: Partial<Record<Symptom, string>> = {
+  feedback: `${MANUAL}trouble/howling`,
+  quiet: `${MANUAL}trouble/no-sound`,
+}
 
 export type Lesson = { title: string; text: string; link: string }
 const LESSONS: [RegExp, Lesson][] = [

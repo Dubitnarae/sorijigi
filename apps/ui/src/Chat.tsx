@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { lessons } from '../../../packages/shared/learn.ts'
+import { GUIDES, lessons, WIRELESS } from '../../../packages/shared/learn.ts'
 import {
   isFree,
   type ChatItem,
@@ -163,6 +163,13 @@ function Item({ i, last, precise, ai, learn }: ItemProps) {
           )}
         </>
       )}
+      {rule && !rule.targets && GUIDES[rule.quick.symptom] && (
+        <p>
+          <a href={GUIDES[rule.quick.symptom]} target="_blank" rel="noreferrer">
+            직접 확인할 것 차례로 보기(소리길)
+          </a>
+        </p>
+      )}
       {rule && !rule.targets && ai && last && (
         <button onClick={() => tryCall(api.ask(rule.say, precise))}>AI에게 물어보기</button>
       )}
@@ -242,6 +249,9 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
       <details open={!ready || !items.length || items.at(-1)?.role === 'note'}>
         <summary>빠른 버튼(AI 없이 진단)</summary>
         <Quick onPick={(q) => void tryCall(api.diagnose(q))} />
+        <a href={WIRELESS} target="_blank" rel="noreferrer">
+          무선마이크가 끊기거나 지직거려요(소리길)
+        </a>
       </details>
       {ready ? (
         <form

@@ -2,11 +2,17 @@
 // 쓰기는 write 하나뿐이고 engine 의 ChangeEngine 만 부른다(tests/engine.test.ts 가 지킨다).
 import dgram from 'node:dgram'
 import { EventEmitter } from 'node:events'
-import type { MixerStatus, Value, Values } from '../../../../packages/shared/mixer.ts'
+import {
+  two,
+  type MixerStatus,
+  type Value,
+  type Values,
+} from '../../../../packages/shared/mixer.ts'
 import { METERS, readMeters, type Frame } from './meters.ts'
 import { decode, encode, type OscArg, type OscMessage } from './osc.ts'
 import { LEAVES, NODES, parseNode, readLeaf, writeLeaf } from './params.ts'
 
+const SCENE = '/-show/prepos/current'
 const READS = ['/info', '/node', '/xremote', '/batchsubscribe', '/renew']
 const RENEW_MS = 4000 // 미터 구독도 10초면 끊긴다
 const METER_LOST_MS = 2000
@@ -34,6 +40,9 @@ export class X32Client extends EventEmitter<{
   #sock = dgram.createSocket('udp4')
   #timer: NodeJS.Timeout
   #closed = false
+  /** 씬 정보를 물어보고 기다리는 중인 질문 */
+  #asking: { address: string; done: (v: unknown) => void } | undefined
+  #scene: Promise<string> | undefined
   #meterAt = new Map<number, number>()
   #renewAt = -Infinity
   #queue: string[] = []
@@ -99,6 +108,31 @@ export class X32Client extends EventEmitter<{
       if (value !== undefined) return value
     }
     throw new Error('믹서가 답하지 않습니다.')
+  }
+
+  /** 마지막으로 부른 씬의 번호와 이름. 없거나 믹서가 답하지 않으면 빈 글 */
+  scene(): Promise<string> {
+    return (this.#scene ??= this.#readScene().finally(() => (this.#scene = undefined)))
+  }
+  async #readScene() {
+    const n = await this.#ask(SCENE)
+    if (typeof n !== 'number' || n < 0) return ''
+    const name = await this.#ask(`/-show/showfile/scene/${String(n).padStart(3, '0')}/name`)
+    return `${two(n)} ${name ?? ''}`.trim()
+  }
+  async #ask(address: string): Promise<unknown> {
+    for (let i = 0; i < READ_TRIES; i++) {
+      const value = await new Promise((done) => {
+        const asking = { address, done }
+        this.#asking = asking
+        setTimeout(() => {
+          if (this.#asking === asking) this.#asking = undefined
+          done(undefined)
+        }, READ_WAIT_MS)
+        this.#raw(address, [])
+      })
+      if (value !== undefined) return value
+    }
   }
 
   /** ChangeEngine 전용. 믹서는 보낸 쪽에 알려 주지 않으므로 쓴 뒤 read 로 확인해야 한다 */
@@ -203,7 +237,12 @@ export class X32Client extends EventEmitter<{
       if (!r) return
       this.#apply(r.values)
       if (this.#asked.delete(r.node)) this.#pump()
-    } else if (address === '/-show/prepos/current') {
+    } else if (address === this.#asking?.address) {
+      // 물어본 답이다. 씬을 불렀다는 알림과 주소가 같아서 먼저 가른다
+      const { done } = this.#asking
+      this.#asking = undefined
+      done(args[0])
+    } else if (address === SCENE) {
       // 씬을 부르면 알림이 한꺼번에 쏟아져 빠질 수 있다
       this.#sync()
     } else {
