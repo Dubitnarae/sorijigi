@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { lessons } from '../../../packages/shared/learn.ts'
 import type { ChatItem, Proposal, ProposalOption } from '../../../packages/shared/mixer.ts'
 import { Change } from './History.tsx'
 import { Quick } from './Report.tsx'
@@ -14,7 +15,8 @@ const STATUS = {
 const FELT = { better: '좋아졌어요', same: '그대로예요', worse: '더 나빠졌어요' }
 
 /** 적용한 뒤: 나아지지 않았으면 되돌리고 다시 묻는다 */
-function Result({ id, p, precise }: { id: number; p: Proposal; precise: boolean }) {
+function Result(props: { id: number; p: Proposal; precise: boolean; askAi: boolean }) {
+  const { id, p, precise, askAi } = props
   const undone = useStore((s) => s.log.find((e) => e.id === p.log)?.undone)
   if (p.outcome) return <p className="dim">결과: {FELT[p.outcome]}</p>
   if (undone) return <p className="dim">되돌렸습니다.</p>
@@ -22,21 +24,45 @@ function Result({ id, p, precise }: { id: number; p: Proposal; precise: boolean 
   const again = async (outcome: 'same' | 'worse') => {
     if (!(await undo(p.log!))) return
     await tryCall(api.saveOutcome(id, outcome))
+    if (!askAi) return
     const felt = outcome === 'same' ? '그대로예요' : '더 나빠졌어요'
     await tryCall(api.ask(`적용해 봤는데 ${felt}. 되돌렸으니 다른 방법을 찾아 주세요.`, precise))
   }
+  const undoing = askAi ? '되돌리고 다시 찾기' : '되돌리기'
   return (
     <div className="felt">
       <span>들어 보니 어떤가요?</span>
       <button onClick={() => tryCall(api.saveOutcome(id, 'better'))}>좋아졌어요</button>
-      <button onClick={() => again('same')}>그대로예요(되돌리고 다시 찾기)</button>
-      <button onClick={() => again('worse')}>더 나빠졌어요(되돌리고 다시 찾기)</button>
+      <button onClick={() => again('same')}>그대로예요({undoing})</button>
+      <button onClick={() => again('worse')}>더 나빠졌어요({undoing})</button>
     </div>
   )
 }
 
-function Option(p: { id: number; n: number; o: ProposalOption; proposal: Proposal }) {
-  const { id, n, o, proposal } = p
+/** 배우기 모드: 이 카드가 만지는 것이 무엇인지 */
+function Lessons({ o }: { o: ProposalOption }) {
+  return (
+    <div className="lessons">
+      {lessons(o.items.map((i) => i.address)).map((l) => (
+        <p key={l.title}>
+          <b>{l.title}</b> {l.text}{' '}
+          <a href={l.link} target="_blank" rel="noreferrer">
+            소리길에서 더 보기
+          </a>
+        </p>
+      ))}
+    </div>
+  )
+}
+
+type OptionProps = {
+  id: number
+  n: number
+  o: ProposalOption
+  proposal: Proposal
+  learn: boolean
+}
+function Option({ id, n, o, proposal, learn }: OptionProps) {
   const [busy, setBusy] = useState(false)
   const ready = useStore((s) => s.online && s.status?.phase === 'ready')
   const open = proposal.status === 'open'
@@ -58,6 +84,7 @@ function Option(p: { id: number; n: number; o: ProposalOption; proposal: Proposa
       <p>{o.reason}</p>
       <p className="dim">적용하면: {o.effect}</p>
       <p className={o.caution ? 'warn' : 'dim'}>위험도: {o.caution ? '주의' : '낮음'}</p>
+      {learn && <Lessons o={o} />}
       {open && (
         <div className="banks">
           <button className="primary" disabled={busy || !ready} onClick={() => apply(false)}>
@@ -74,12 +101,28 @@ function Option(p: { id: number; n: number; o: ProposalOption; proposal: Proposa
   )
 }
 
-function Item({ i, last, precise }: { i: ChatItem; last: boolean; precise: boolean }) {
+type ItemProps = { i: ChatItem; last: boolean; precise: boolean; ai: boolean; learn: boolean }
+function Item({ i, last, precise, ai, learn }: ItemProps) {
   const p = i.proposal
+  const { rule } = i
   return (
     <li className={`say ${i.role}`}>
       {i.who && <small className="dim">{i.who}</small>}
+      {rule && <small className="dim">AI 없이 진단</small>}
       {i.text && <p>{i.text}</p>}
+      {rule?.targets && (
+        <div className="banks">
+          {rule.targets.map((t) => (
+            <button
+              key={t.id}
+              disabled={!last}
+              onClick={() => tryCall(api.diagnose(rule.quick, t.id))}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
       {i.choices && (
         <div className="banks">
           {i.choices.map((c) => (
@@ -98,7 +141,7 @@ function Item({ i, last, precise }: { i: ChatItem; last: boolean; precise: boole
         <>
           <div className="options">
             {p.options.map((o, n) => (
-              <Option key={n} id={i.id} n={n} o={o} proposal={p} />
+              <Option key={n} id={i.id} n={n} o={o} proposal={p} learn={learn} />
             ))}
           </div>
           {p.status === 'open' ? (
@@ -110,9 +153,12 @@ function Item({ i, last, precise }: { i: ChatItem; last: boolean; precise: boole
             </p>
           )}
           {(p.status === 'applied' || p.status === 'half') && (
-            <Result id={i.id} p={p} precise={precise} />
+            <Result id={i.id} p={p} precise={precise} askAi={ai && !rule} />
           )}
         </>
+      )}
+      {rule && !rule.targets && ai && last && (
+        <button onClick={() => tryCall(api.ask(rule.say, precise))}>AI에게 물어보기</button>
       )}
     </li>
   )
@@ -123,8 +169,10 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
   const ai = useStore((s) => s.shared.ai)
   const [text, setText] = useState('')
   const [careful, setCareful] = useState(false)
-  // 한 칸만 정해 두었으면 그 칸을 쓴다
-  const precise = ai.fast ? careful && !!ai.precise : !!ai.precise
+  const [learn, setLearn] = useState(() => localStorage.getItem('learn') === 'on')
+  const service = useStore((s) => s.shared.service)
+  // 한 칸만 정해 두었으면 그 칸을 쓴다. 예배 중에는 빠른 쪽이 먼저
+  const precise = ai.fast ? careful && !!ai.precise && !service : !!ai.precise
   const end = useRef<HTMLLIElement>(null)
   useEffect(() => void end.current?.scrollIntoView({ block: 'end' }), [items.length, busy])
 
@@ -135,12 +183,23 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
     // 받아 주지 않았으면 쓴 글을 돌려준다
     if ((await tryCall(api.ask(question, precise).then(() => true))) !== true) setText(question)
   }
-  const ready = ai.fast || ai.precise
+  const ready = !!(ai.fast || ai.precise)
   const admin = useStore((s) => s.me?.role === 'admin')
   return (
-    <aside className="chat" aria-label="AI 도우미">
+    <aside className="chat" aria-label="도우미">
       <header>
-        <strong>AI 도우미</strong>
+        <strong>도우미</strong>
+        <span className="push" />
+        <button
+          aria-pressed={learn}
+          title="제안 카드마다 무엇을 왜 만지는지 설명을 붙입니다"
+          onClick={() => {
+            localStorage.setItem('learn', learn ? 'off' : 'on')
+            setLearn(!learn)
+          }}
+        >
+          배우기
+        </button>
         <button disabled={busy || !items.length} onClick={() => tryCall(api.newChat())}>
           새 대화
         </button>
@@ -148,12 +207,21 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
       <ul role="log" aria-live="polite">
         {!items.length && (
           <li className="dim">
-            어떤 소리가 불편한지 편하게 적어 주세요. 예: “보컬이 잘 안 들려요”. AI는 제안만 하고,
-            적용은 직접 누를 때만 됩니다.
+            {ready
+              ? '어떤 소리가 불편한지 적거나 아래 버튼을 눌러 주세요. 예: “보컬이 잘 안 들려요”.'
+              : '어떤 소리가 불편한지 아래 버튼을 눌러 주세요.'}{' '}
+            버튼은 인터넷이 없어도 됩니다. 제안만 하고, 적용은 직접 누를 때만 됩니다.
           </li>
         )}
         {items.map((i, n) => (
-          <Item key={i.id} i={i} last={n === items.length - 1 && !busy} precise={precise} />
+          <Item
+            key={i.id}
+            i={i}
+            last={n === items.length - 1 && !busy}
+            precise={precise}
+            ai={ready}
+            learn={learn}
+          />
         ))}
         {busy && (
           <li className="say ai">
@@ -163,12 +231,11 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
         )}
         <li ref={end} />
       </ul>
-      {ready && !busy && items.at(-1)?.proposal?.status !== 'open' && (
-        <details open={!items.length}>
-          <summary>빠른 버튼</summary>
-          <Quick onPick={(t) => void tryCall(api.ask(t, precise))} />
-        </details>
-      )}
+      {/* AI 가 답하는 중이거나 실패해도 바로 쓸 수 있게 늘 둔다 */}
+      <details open={!ready || !items.length || items.at(-1)?.role === 'note'}>
+        <summary>빠른 버튼(AI 없이 진단)</summary>
+        <Quick onPick={(q) => void tryCall(api.diagnose(q))} />
+      </details>
       {ready ? (
         <form
           onSubmit={(e) => {
@@ -191,7 +258,7 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
             }}
           />
           <div className="banks">
-            {ai.fast && ai.precise && (
+            {ai.fast && ai.precise && !service && (
               <label>
                 <input
                   type="checkbox"
@@ -213,7 +280,7 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
         </form>
       ) : (
         <div className="form">
-          <p>AI를 쓰려면 {admin ? '' : '관리자가 '}API 키와 모델을 먼저 정해야 합니다.</p>
+          <p>글로 묻는 AI를 쓰려면 {admin ? '' : '관리자가 '}API 키와 모델을 먼저 정해야 합니다.</p>
           {admin && (
             <button className="primary" onClick={onSettings}>
               설정 열기

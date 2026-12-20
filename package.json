@@ -1,7 +1,7 @@
 {
   "name": "sorijigi",
   "productName": "소리지기",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "교회 X32 Compact를 채팅과 버튼으로 다루는 음향 도우미",
   "author": "KIM YEONGDO",
   "license": "MIT",

@@ -29,7 +29,24 @@ export const PC_NAME = '방송실 PC'
 /** local: 방송실 PC 의 창인지(원격 기기가 아닌지) */
 export type Me = Who & { local: boolean }
 
-export type Report = { id: number; at: number; who: string; text: string }
+/** 빠른 버튼. AI 없이 진단할 수 있는 증상 */
+export const SYMPTOMS = {
+  quiet: '잘 안 들려요',
+  loud: '너무 커요',
+  feedback: '삐 소리가 나요(하울링)',
+  buried: '보컬이 묻혀요',
+  clip: '소리가 찌그러져요',
+  broadcast: '방송 소리가 이상해요',
+}
+export type Symptom = keyof typeof SYMPTOMS
+export const PLACES = ['앞', '중간', '뒤', '방송', '무대'] as const
+export type Place = (typeof PLACES)[number]
+export type QuickPick = { symptom: Symptom; place: Place | '' }
+export const quickText = ({ symptom, place }: QuickPick) =>
+  `${place && `${place}에서 들었을 때: `}${SYMPTOMS[symptom]}`
+
+/** quick 이 있으면 빠른 버튼으로 보낸 신고라 바로 진단할 수 있다 */
+export type Report = { id: number; at: number; who: string; text: string; quick?: QuickPick }
 export type RemoteState = {
   on: boolean
   /** 태블릿에서 열 주소. 앞의 것일수록 맞을 가능성이 크다 */
@@ -57,6 +74,20 @@ export type LogEntry = {
 export type ChangeResult =
   { ok: true; entry: LogEntry | null } | { ok: false; need: 'confirm' | 'no'; text: string }
 export type Snapshot = { id: number; at: number; reason: string }
+/** 프리셋에 담는 범위 */
+export const SCOPES = {
+  all: '전체',
+  mix: '페이더·뮤트',
+  tone: '게인·음색(EQ)',
+  monitor: '모니터로 보내는 양',
+}
+export type Scope = keyof typeof SCOPES
+/** 예배별 프리셋. 믹서 씬과 별개로 이 프로그램에만 저장한다 */
+export type Preset = { id: number; at: number; name: string; scope: Scope }
+/** 예배 시간표 한 칸. day 는 0(일)–6(토), 시각은 "09:00" */
+export type Slot = { day: number; start: string; end: string; name: string }
+/** 다음 봉사자에게 남기는 요약. from–at 동안의 변경. ai 는 AI 가 다시 쓴 글 */
+export type Handover = { from: number; at: number; text: string; ai?: string }
 /** 복원하면 바뀔 항목. blocked 면 이유를 적고 복원에서 뺀다 */
 export type DiffItem = { address: string; from: Value; to: Value; blocked?: string }
 
@@ -123,6 +154,19 @@ export type Api = {
   takeSnapshot: (name: string) => void
   diff: (snapshotId: number) => DiffItem[]
   restore: (snapshotId: number) => ChangeResult
+  presets: () => Preset[]
+  /** 같은 이름이 있으면 덮어쓴다 */
+  savePreset: (name: string, scope: Scope) => void
+  deletePreset: (id: number) => void
+  presetDiff: (id: number) => DiffItem[]
+  loadPreset: (id: number) => ChangeResult
+  setService: (on: boolean) => void
+  saveSlots: (slots: Slot[]) => void
+  handover: () => Handover | null
+  /** ai 면 저장된 요약을 AI 가 다시 쓰고, 아니면 오늘 변경을 새로 모은다 */
+  makeHandover: (ai: boolean) => Handover
+  /** AI 없이 진단. target 은 되묻기에서 고른 소리 */
+  diagnose: (quick: QuickPick, target?: string) => void
   saveStrip: (info: StripInfo) => void
   saveLimits: (limits: Limits) => void
   exportAll: () => string
@@ -150,7 +194,7 @@ export type Api = {
   login: (name: string, pin: string) => string
   resume: (token: string) => boolean
   logout: () => void
-  report: (text: string) => void
+  report: (text: string, quick?: QuickPick) => void
   closeReport: (id: number) => void
   setRemote: (on: boolean) => void
   /** 빈 글이면 그 역할의 접속을 막는다 */
@@ -204,11 +248,16 @@ export type ChatItem = {
   text: string
   choices?: string[]
   proposal?: Proposal
+  /** AI 없이 진단한 답. say 는 AI 에게 이어서 물을 글, targets 는 되묻기 버튼 */
+  rule?: { quick: QuickPick; say: string; targets?: { id: string; label: string }[] }
   /** 다른 모델로 다시 물어볼 수 있을 때 */
   retry?: { text: string; precise: boolean }
 }
 export type Chat = { items: ChatItem[]; busy: boolean; spent: number }
 export type Shared = {
+  /** 예배 모드 */
+  service: boolean
+  slots: Slot[]
   strips: StripInfo[]
   limits: Limits
   ai: AiSettings

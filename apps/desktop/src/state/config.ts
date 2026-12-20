@@ -1,13 +1,21 @@
-// 사람이 정하는 설정: 채널 맵과 안전 한도. 밖에서 온 값은 여기서 검사한 뒤에만 저장한다.
+// 사람이 정하는 설정: 채널 맵, 안전 한도, 예배 시간표, 프리셋. 밖에서 온 값은 여기서 검사한 뒤에만 저장한다.
 import {
   DEFAULT_LIMITS,
   headampUsers,
+  SCOPES,
   two,
   type Limits,
+  type Preset,
+  type Scope,
+  type Slot,
   type StripInfo,
   type Value,
+  type Values,
 } from '../../../../packages/shared/mixer.ts'
 import type { Db } from '../db/db.ts'
+import { canSave } from '../engine/engine.ts'
+import { kindOf } from '../engine/rules.ts'
+import { normalize } from '../mixer/params.ts'
 
 const STRIP_ID = /^(ch\/(0[1-9]|[12]\d|3[0-2])|bus\/(0[1-9]|1[0-6])|mtx\/0[1-6]|dca\/[1-8])$/
 
@@ -39,12 +47,47 @@ function checkLimits(limits: Limits): Limits {
   return out
 }
 
+function checkSlots(slots: Slot[]): Slot[] {
+  if (!Array.isArray(slots) || slots.length > 50) throw new Error('시간표가 맞지 않습니다.')
+  return slots.map((s) => {
+    const time = /^([01]\d|2[0-3]):[0-5]\d$/
+    if (![0, 1, 2, 3, 4, 5, 6].includes(s?.day) || !time.test(s.start) || !time.test(s.end))
+      throw new Error('요일과 시각을 모두 골라 주세요.')
+    if (s.start >= s.end)
+      throw new Error(
+        '끝나는 시각은 시작보다 늦어야 합니다. 자정을 넘기는 예배는 버튼으로 켜 주세요.',
+      )
+    return { day: s.day, start: s.start, end: s.end, name: String(s.name ?? '').slice(0, 60) }
+  })
+}
+
+type SavedPreset = Omit<Preset, 'id'> & { data: Values }
+const scopeOf = (address: string): Scope => {
+  if (/^\/ch\/\d\d\/mix\/\d\d\//.test(address)) return 'monitor'
+  const tone = ['gain', 'eqGain', 'eqShape', 'hpf', 'hpon']
+  return tone.includes(kindOf(address)!) ? 'tone' : 'mix'
+}
+function checkPreset(p: SavedPreset): SavedPreset {
+  const name = String(p?.name ?? '')
+    .trim()
+    .slice(0, 60)
+  if (!name) throw new Error('프리셋 이름을 적어 주세요.')
+  if (!Object.hasOwn(SCOPES, String(p.scope))) throw new Error('프리셋 범위를 골라 주세요.')
+  const all = Object.entries(p.data ?? {})
+  if (!all.length || !all.every(([a, v]) => canSave(a) && normalize(a, v) !== undefined))
+    throw new Error('프리셋 내용이 맞지 않습니다.')
+  const data = all.filter(([a]) => p.scope === 'all' || scopeOf(a) === p.scope)
+  return { at: Number(p.at) || 0, name, scope: p.scope, data: Object.fromEntries(data) }
+}
+
 export function config({ sql, getSetting, setSetting }: Db) {
   let limits: Limits = DEFAULT_LIMITS
   let strips: StripInfo[] = []
   let guarded: string[] = []
+  let slots: Slot[] = []
   const load = () => {
     limits = JSON.parse(getSetting('limits') ?? 'null') ?? DEFAULT_LIMITS
+    slots = JSON.parse(getSetting('slots') ?? '[]')
     strips = sql
       .prepare('SELECT * FROM strips ORDER BY id')
       .all()
@@ -55,10 +98,31 @@ export function config({ sql, getSetting, setSetting }: Db) {
   const put = sql.prepare('INSERT OR REPLACE INTO strips VALUES (?, ?, ?, ?, ?, ?, ?)')
   const store = (s: StripInfo) =>
     void put.run(s.id, s.name, s.kind, s.grp, s.place, s.protected ? 1 : 0, s.memo)
+  const putPreset = sql.prepare(
+    `INSERT INTO presets (at, name, scope, data) VALUES (?, ?, ?, ?)
+     ON CONFLICT (name) DO UPDATE SET at = excluded.at, scope = excluded.scope, data = excluded.data`,
+  )
+  const storePreset = (p: SavedPreset) =>
+    void putPreset.run(p.at, p.name, p.scope, JSON.stringify(p.data))
 
   return {
     limits: () => limits,
     strips: () => strips,
+    slots: () => slots,
+    saveSlots(next: Slot[]) {
+      setSetting('slots', JSON.stringify(checkSlots(next)))
+      load()
+    },
+    presets: () =>
+      sql.prepare('SELECT id, at, name, scope FROM presets ORDER BY name').all() as Preset[],
+    preset(id: number): { name: string; data: Values } {
+      const row = sql.prepare('SELECT name, data FROM presets WHERE id = ?').get(id)
+      if (!row) throw new Error('프리셋을 찾을 수 없습니다.')
+      return { name: String(row.name), data: JSON.parse(String(row.data)) }
+    },
+    savePreset: (name: string, scope: Scope, data: Values) =>
+      storePreset(checkPreset({ at: Date.now(), name, scope, data })),
+    deletePreset: (id: number) => void sql.prepare('DELETE FROM presets WHERE id = ?').run(id),
     /** 입력 게인은 채널이 아니라 마이크 입력에 달려 있어, 그 입력을 쓰는 채널을 찾아 본다 */
     isProtected(address: string, values?: Map<string, Value>) {
       if (!guarded.length) return false
@@ -76,7 +140,17 @@ export function config({ sql, getSetting, setSetting }: Db) {
       setSetting('limits', JSON.stringify(checkLimits(next)))
       load()
     },
-    exportAll: () => JSON.stringify({ app: 'sorijigi', version: 1, limits, strips }, null, 2),
+    exportAll() {
+      const presets = sql
+        .prepare('SELECT at, name, scope, data FROM presets ORDER BY name')
+        .all()
+        .map((p) => ({ ...p, data: JSON.parse(String(p.data)) }))
+      return JSON.stringify(
+        { app: 'sorijigi', version: 1, limits, strips, slots, presets },
+        null,
+        2,
+      )
+    },
     importAll(json: string) {
       let data
       try {
@@ -89,11 +163,19 @@ export function config({ sql, getSetting, setSetting }: Db) {
       // 하나라도 잘못되면 아무것도 바꾸지 않도록 먼저 모두 검사한다
       const nextLimits = checkLimits(data.limits)
       const nextStrips: StripInfo[] = data.strips.map(checkStrip)
+      // 옛 파일에는 시간표와 프리셋이 없다. 그때는 지금 것을 그대로 둔다
+      const nextSlots = data.slots && checkSlots(data.slots)
+      const nextPresets: SavedPreset[] | undefined = data.presets?.map(checkPreset)
       sql.exec('BEGIN')
       try {
         sql.exec('DELETE FROM strips')
         nextStrips.forEach(store)
         setSetting('limits', JSON.stringify(nextLimits))
+        if (nextSlots) setSetting('slots', JSON.stringify(nextSlots))
+        if (nextPresets) {
+          sql.exec('DELETE FROM presets')
+          nextPresets.forEach(storePreset)
+        }
         sql.exec('COMMIT')
       } catch (e) {
         sql.exec('ROLLBACK')

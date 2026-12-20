@@ -53,6 +53,7 @@ type Checked = { ok: true; client: X32Client; items: Item[]; question: string }
 /** rule 은 AI 에게 돌려줄 이유(이름 대신 주소로 적는다) */
 type Refusal = ChangeResult & { ok: false; rule?: string }
 
+export const canSave = (address: string) => ![undefined, 'phantom'].includes(kindOf(address))
 const refuse = (text: string, need: 'no' | 'confirm' = 'no'): Refusal => ({
   ok: false,
   need,
@@ -237,15 +238,27 @@ export class ChangeEngine {
     })
   }
 
-  /** 지금 상태를 저장한다. 팬텀은 한꺼번에 바꾸면 큰 잡음이 나므로 복원 대상에 넣지 않는다 */
-  takeSnapshot(reason: string, auto = false) {
+  /** 두 시각 사이의 기록. 오래된 것부터 */
+  between(from: number, to: number): LogEntry[] {
+    return this.#deps.db.sql
+      .prepare('SELECT * FROM change_log WHERE at BETWEEN ? AND ? ORDER BY id')
+      .all(from, to)
+      .map(toEntry)
+  }
+
+  /** 저장할 지금 상태. 팬텀은 한꺼번에 바꾸면 큰 잡음이 나므로 넣지 않는다 */
+  current(): Values {
     const client = this.#deps.client()
     if (client?.status.phase !== 'ready') throw new Error('믹서와 연결된 뒤에 저장할 수 있습니다.')
-    const data = [...client.values].filter(([a]) => kindOf(a) && kindOf(a) !== 'phantom')
+    return Object.fromEntries([...client.values].filter(([a]) => canSave(a)))
+  }
+
+  takeSnapshot(reason: string, auto = false) {
+    const data = this.current()
     const { sql } = this.#deps.db
     sql
       .prepare('INSERT INTO snapshots (at, reason, auto, data) VALUES (?, ?, ?, ?)')
-      .run(Date.now(), reason, auto ? 1 : 0, JSON.stringify(Object.fromEntries(data)))
+      .run(Date.now(), reason, auto ? 1 : 0, JSON.stringify(data))
     sql
       .prepare(
         `DELETE FROM snapshots WHERE auto = 1 AND id NOT IN

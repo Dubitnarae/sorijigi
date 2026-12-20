@@ -153,7 +153,7 @@ function settings(c: Context, id: string, sends: boolean) {
   }
   return out
 }
-const dcasOf = (c: Context, id: string) => {
+export const dcasOf = (c: Context, id: string) => {
   const bits = Number(c.values[`/${id}/grp/dca`] ?? 0)
   return [1, 2, 3, 4, 5, 6, 7, 8].filter((d) => (bits >> (d - 1)) & 1).map((d) => `dca/${d}`)
 }
@@ -177,6 +177,27 @@ const object = (properties: Record<string, unknown>, required: string[] = []) =>
   required,
 })
 const str = (description: string) => ({ type: 'string', description })
+
+export type Draft = Pick<ProposalOption, 'title' | 'reason' | 'effect'> & {
+  items: { address: string; value: Value }[]
+}
+/** 안전 규칙을 통과하면 카드 한 장, 걸리면 이유(rule 은 주소로 적은 AI 용) */
+export async function makeOption(
+  c: Context,
+  { title, reason, effect, items }: Draft,
+): Promise<ProposalOption | { refused: string; rule?: string }> {
+  const r = await c.engine.review({ who: c.who, source: 'proposal', items })
+  if (!r.ok) return { refused: r.text, rule: r.rule }
+  if (!r.items.length) return { refused: '이미 그 값이라 바뀌는 것이 없습니다.' }
+  return {
+    title,
+    reason,
+    effect,
+    items: r.items.map((x) => ({ address: x.address, from: x.before, to: x.after })),
+    caution: r.question !== '',
+    canHalve: r.items.some((x) => canHalve(x.address)),
+  }
+}
 
 export const TOOLS: Tool[] = [
   {
@@ -360,18 +381,9 @@ export const TOOLS: Tool[] = [
           wrong.push(`${i + 1}번: title, reason, effect, changes 를 모두 채워 주세요.`)
           continue
         }
-        const r = await c.engine.review({ who: c.who, source: 'proposal', items })
-        if (!r.ok) wrong.push(`${i + 1}번: ${r.rule ?? r.text}`)
-        else if (!r.items.length) wrong.push(`${i + 1}번: 이미 그 값이라 바뀌는 것이 없습니다.`)
-        else
-          options.push({
-            title,
-            reason,
-            effect,
-            items: r.items.map((x) => ({ address: x.address, from: x.before, to: x.after })),
-            caution: r.question !== '',
-            canHalve: r.items.some((x) => canHalve(x.address)),
-          })
+        const r = await makeOption(c, { title, reason, effect, items })
+        if ('refused' in r) wrong.push(`${i + 1}번: ${r.rule ?? r.refused}`)
+        else options.push(r)
       }
       return wrong.length
         ? { text: wrong.join('\n'), error: true }

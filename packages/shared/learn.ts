@@ -1,0 +1,67 @@
+// 배우기 모드의 설명. 인터넷이 없어도 보이고, 더 자세한 것은 소리길 매뉴얼로 잇는다.
+const MANUAL = 'https://dubitnarae.github.io/sorigil/#/'
+
+export type Lesson = { title: string; text: string; link: string }
+const LESSONS: [RegExp, Lesson][] = [
+  [
+    /^\/headamp\/\d+\/gain$|\/trim$/,
+    {
+      title: '입력 게인',
+      text: '마이크 소리를 믹서로 들여보내는 입구의 크기입니다. 너무 크면 찌그러지고 너무 작으면 잡음이 커집니다. 입구에서 찌그러진 소리는 페이더를 내려도 고쳐지지 않습니다. 음량은 게인이 아니라 페이더로 맞춥니다.',
+      link: `${MANUAL}glossary`,
+    },
+  ],
+  [
+    /\/preamp\/(hpon|hpf)$/,
+    {
+      title: '저음 잘라내기(하이패스 필터)',
+      text: '정한 주파수보다 낮은 소리를 깎습니다. 말씀·보컬 마이크에 켜 두면 바닥 울림과 손잡이 소리가 줄어듭니다. 베이스와 킥에는 보통 켜지 않습니다.',
+      link: `${MANUAL}glossary`,
+    },
+  ],
+  [
+    /\/eq\//,
+    {
+      title: '음색 조절(EQ)',
+      text: '주파수(소리의 높낮이)마다 크기를 따로 바꿉니다. 올리기보다 깎기를 먼저, 한 번에 2–3 dB씩 합니다. 폭(Q) 숫자가 클수록 좁게 깎여서, 삐 소리처럼 한 음만 줄일 때는 크게 잡습니다.',
+      link: `${MANUAL}eq`,
+    },
+  ],
+  [
+    /^\/ch\/\d\d\/mix\/\d\d\//,
+    {
+      title: '모니터로 보내는 양(센드)',
+      text: '무대에서 듣는 소리는 예배당 소리와 따로 만듭니다. 센드는 이 채널을 그 모니터에 얼마나 보낼지 정합니다. 모니터가 크면 마이크로 다시 들어가 삐 소리가 나기 쉽습니다.',
+      link: `${MANUAL}glossary`,
+    },
+  ],
+  [
+    /^\/dca\//,
+    {
+      title: 'DCA(묶음 페이더)',
+      text: '여러 채널을 한 손잡이로 함께 움직입니다. 묶인 채널끼리의 균형은 그대로 두고 전체 크기만 바뀝니다. 드럼이나 코러스처럼 여럿이 한 덩어리일 때 편합니다.',
+      link: `${MANUAL}glossary`,
+    },
+  ],
+  [
+    /\/on$|^\/config\/mute\//,
+    {
+      title: '뮤트(소리 끄기)',
+      text: '소리가 안 날 때는 채널 뮤트, DCA 뮤트, 뮤트 그룹 세 곳을 봅니다. 하나라도 꺼져 있으면 들리지 않습니다. 켤 때는 페이더를 조금 내려 두면 갑자기 큰 소리가 나지 않습니다.',
+      link: `${MANUAL}trouble/no-sound`,
+    },
+  ],
+  [
+    /\/(fader|level)$/,
+    {
+      title: '페이더',
+      text: '소리 크기를 맞추는 손잡이입니다. 0 dB가 기준 자리이고, 3 dB는 들어서 알 만한 차이입니다. 하나를 키우기 전에 다른 소리를 줄일 수 있는지 먼저 봅니다. 전체가 커지면 삐 소리가 나기 쉽습니다.',
+      link: `${MANUAL}glossary`,
+    },
+  ],
+]
+
+/** 카드에 나온 항목들의 설명. 같은 설명은 한 번만 */
+export const lessons = (addresses: string[]): Lesson[] => [
+  ...new Set(addresses.flatMap((a) => LESSONS.find(([re]) => re.test(a))?.[1] ?? [])),
+]

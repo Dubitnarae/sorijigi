@@ -10,16 +10,22 @@ import {
   type Limits,
   type Outcome as Felt,
   type Proposal,
+  PLACES,
+  quickText,
+  SYMPTOMS,
   type Provider,
+  type QuickPick,
   type StripInfo,
   type Values,
   type Who,
 } from '../../../../packages/shared/mixer.ts'
+import { stripName } from '../../../../packages/shared/labels.ts'
 import type { Db } from '../db/db.ts'
 import { looksSame, type ChangeEngine } from '../engine/engine.ts'
 import { halfway } from '../engine/rules.ts'
 import type { X32Client } from '../mixer/client.ts'
 import type { Analysis } from '../state/analysis.ts'
+import { diagnose } from './diagnose.ts'
 import { systemPrompt } from './prompt.ts'
 import { ADAPTERS, AiError, explain, type Reply, type Result } from './providers.ts'
 import {
@@ -259,6 +265,53 @@ export class Assistant {
       })
   }
 
+  /** AI 없이 진단한다. 인터넷이 끊겼거나 AI 가 답하는 중이어도 된다 */
+  async diagnose(who: Who, raw: QuickPick, target = '') {
+    needRole(who)
+    if (!Object.hasOwn(SYMPTOMS, String(raw?.symptom))) throw new Error('모르는 증상입니다.')
+    const quick = {
+      symptom: raw.symptom,
+      place: PLACES.find((p) => p === raw.place) ?? '',
+    } as const
+    const c = this.#context(who)
+    const picked = String(target)
+      .split(' ')
+      .filter((id) => /^(ch|bus)\/\d\d$/.test(id))
+    const names = picked.map((id) => stripName(c.values, id)).join(' → ')
+    const say = `${quickText(quick)}${names && `: ${names}`}`
+    const { text, options, targets } = await diagnose(
+      c,
+      this.#d.limits(),
+      quick.symptom,
+      quick.place,
+      picked.join(' '),
+    )
+    this.#add({ role: 'user', who: who.name, text: say })
+    const rule = { quick, say, targets }
+    if (options) this.#propose(text, { options, status: 'open' }, rule)
+    else this.#add({ role: 'ai', text, rule })
+  }
+
+  /** 변경 요약을 한 단락으로 다시 쓴다 */
+  async rewrite(facts: string): Promise<string> {
+    const slot = this.#settings.fast ?? this.#settings.precise
+    if (!slot) throw new Error('설정에서 AI 모델을 먼저 골라 주세요.')
+    try {
+      const next = this.#start(slot, {
+        system:
+          '너는 교회 방송실의 음향 도우미다. 예배 동안 믹서에서 바뀐 내용을 다음 봉사자에게 넘기는 글을 쓴다. 한국어 존댓말, 쉬운 일상어, 한 단락으로 다섯 문장 안팎. 적힌 사실만 쓰고 원인을 지어내지 않는다. 다음에 확인할 것이 있으면 마지막에 한 문장으로 적는다. 표나 마크다운 기호를 쓰지 않는다.',
+        history: [{ role: 'user', text: facts }],
+        tools: [],
+        signal: AbortSignal.timeout(60_000),
+      })
+      const { text } = await next()
+      if (!text.trim()) throw new AiError('AI가 빈 답을 보냈습니다. 다시 해 주세요.')
+      return text.trim()
+    } catch (e) {
+      throw new Error(explain(e))
+    }
+  }
+
   #context(who: Who): Context {
     const { client, strips, analysis, alerts, engine } = this.#d
     const mixer = client()
@@ -331,8 +384,8 @@ export class Assistant {
 
   // ── 제안 카드 ──
 
-  #propose(text: string, proposal: Proposal) {
-    this.#add({ role: 'ai', text, proposal })
+  #propose(text: string, proposal: Proposal, rule?: ChatItem['rule']) {
+    this.#add({ role: 'ai', text, proposal, ...(rule && { rule }) })
     // 검사한 뒤 카드를 띄우기까지 사이에 바뀌었을 수 있다
     this.changed(Object.fromEntries(this.#d.client()?.values ?? []))
   }

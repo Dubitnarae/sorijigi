@@ -6,6 +6,7 @@ import { Chat } from './Chat.tsx'
 import { History } from './History.tsx'
 import { Login } from './Login.tsx'
 import { Mixer } from './Mixer.tsx'
+import { ServiceButton } from './Service.tsx'
 import { ReportForm, Reports } from './Report.tsx'
 import { Settings, StripMap } from './Setup.tsx'
 import { api, ask, tryCall, undo, useStore } from './store.ts'
@@ -94,6 +95,7 @@ function StatusBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
           {me.name} · {ROLES[me.role]}
         </button>
       )}
+      <ServiceButton />
       {me && me.role !== 'reporter' && <UndoButton />}
     </header>
   )
@@ -192,6 +194,7 @@ export function App() {
   const toast = useStore((s) => s.toast)
   const role = useStore((s) => s.me?.role)
   const needPin = useStore((s) => s.needPin)
+  const service = useStore((s) => s.shared.service)
   // 다른 역할로 다시 들어오면 못 쓰는 탭에 남아 있을 수 있다
   const shown = role && !TABS[role].includes(tab) ? '믹서' : tab
   if (needPin)
@@ -203,6 +206,7 @@ export function App() {
     )
   return (
     <>
+      {service && <div className="service-edge" />}
       <StatusBar tab={shown} setTab={setTab} />
       <Alerts />
       <Reports onAsk={() => setTab('대화')} />

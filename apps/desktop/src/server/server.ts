@@ -10,10 +10,14 @@ import {
   headampUsers,
   HOLD_MS,
   PC_NAME,
+  quickText,
+  SYMPTOMS,
+  PLACES,
   type Alert,
   type Api,
   type ChangeResult,
   type ClientMessage,
+  type Handover,
   type Me,
   type MeterFrame,
   type MixerStatus,
@@ -30,12 +34,16 @@ import { X32Client } from '../mixer/client.ts'
 import { discover } from '../mixer/discover.ts'
 import { Analysis } from '../state/analysis.ts'
 import { config } from '../state/config.ts'
+import { ServiceMode } from '../state/service.ts'
+import { summarize } from '../state/summary.ts'
+import { naming } from '../ai/tools.ts'
 import { createAccess, isLan, lanAddresses, type Session } from './access.ts'
 
 const FLUSH_MS = 50 // 바뀐 값을 모아서 보내는 간격
 const METER_MS = 66 // 화면 미터는 초당 15번이면 충분하다
 const REMOTE_METER_MS = 100 // 원격은 Wi-Fi 부담을 줄이려고 덜 보낸다
 const REMOTE_BACKLOG = 64 * 1024 // 이만큼 밀린 기기에는 미터를 건너뛴다
+const SLOT_MS = 5000
 const PING_MS = 10_000
 const MAX_REPORTS = 20
 const KICKED = 4001
@@ -154,7 +162,7 @@ export async function startServer({
   // 다른 웹사이트가 이 PC 의 서버에 몰래 붙지 못하게 출처를 확인한다
   const wss = new WebSocketServer({
     server: http,
-    maxPayload: 1 << 20,
+    maxPayload: 32 << 20, // 프리셋이 든 백업 파일은 몇 MB 가 된다
     verifyClient: ({ origin }: { origin: string }) => origin === url || origin === devOrigin,
   })
   const peers = new Set<Peer>()
@@ -330,7 +338,30 @@ export async function startServer({
     if (mixers.length === 1 && mixers[0].ip !== client?.status.host) connect(mixers[0].ip)
   }
 
+  /** 그동안의 변경을 글로 모은다. hide 면 사람이 적은 이름을 뺀다 */
+  const facts = (from: number, to: number, hide = false) => {
+    const values = naming(Object.fromEntries(client?.values ?? []), settings.strips(), hide)
+    return summarize(engine.between(from, to), values, from, to, !hide)
+  }
+  const handover = (): Handover | null => JSON.parse(db.getSetting('handover') ?? 'null')
+  const saveHandover = (h: Handover) => {
+    db.setSetting('handover', JSON.stringify(h))
+    return h
+  }
+  const service = new ServiceMode({
+    db,
+    engine,
+    slots: settings.slots,
+    onChange(on, since) {
+      const at = Date.now()
+      if (!on) saveHandover({ from: since, at, text: facts(since, at) })
+      broadcast({ t: 'shared', shared: shared() })
+    },
+  })
+
   const shared = (): Shared => ({
+    service: engine.service,
+    slots: settings.slots(),
     strips: settings.strips(),
     limits: settings.limits(),
     ai: assistant.settings(),
@@ -367,6 +398,46 @@ export async function startServer({
       const name = engine.snapshots().find((s) => s.id === Number(id))?.reason
       return engine.restore(who, `복원: ${name}`, engine.diff(who, Number(id)))
     },
+    presets: () => settings.presets(),
+    savePreset(who, name, scope) {
+      adminOnly(who)
+      settings.savePreset(name, scope, engine.current())
+    },
+    deletePreset(who, id) {
+      adminOnly(who)
+      settings.deletePreset(Number(id))
+    },
+    presetDiff: (who, id) => engine.compare(who, settings.preset(Number(id)).data),
+    loadPreset(who, id) {
+      // 예배 중에 한꺼번에 바뀌면 위험하다. 급할 때의 복구는 스냅샷 복원으로 한다
+      if (engine.service) throw new Error('예배 모드에서는 프리셋을 불러올 수 없습니다.')
+      const { name, data } = settings.preset(Number(id))
+      return engine.restore(who, `프리셋: ${name}`, engine.compare(who, data))
+    },
+    setService(who, on) {
+      if (on !== true) adminOnly(who)
+      service.set(on === true)
+    },
+    saveSlots(who, slots) {
+      adminOnly(who)
+      settings.saveSlots(slots)
+      service.tick()
+      broadcast({ t: 'shared', shared: shared() })
+    },
+    handover,
+    async makeHandover(_who, ai) {
+      const now = Date.now()
+      const old = handover()
+      if (ai !== true || !old) {
+        const from = new Date(now).setHours(0, 0, 0, 0)
+        return saveHandover({ from, at: now, text: facts(from, now) })
+      }
+      const text = await assistant.rewrite(facts(old.from, old.at, assistant.settings().hideNames))
+      // 기다리는 사이 새 요약이 만들어졌으면 덮어쓰지 않는다
+      if (handover()?.at !== old.at) throw new Error('그사이 새 요약이 만들어졌습니다.')
+      return saveHandover({ ...old, ai: text })
+    },
+    diagnose: (who, quick, target) => assistant.diagnose(who, quick, target) as unknown as void,
     saveStrip(who, info) {
       adminOnly(who)
       settings.saveStrip(info)
@@ -382,8 +453,9 @@ export async function startServer({
       return settings.exportAll()
     },
     importAll(who, json) {
-      adminOnly(who)
+      pcOnly(who)
       settings.importAll(json)
+      service.tick()
       broadcast({ t: 'shared', shared: shared() })
     },
     saveAiKey(who, provider, key) {
@@ -411,10 +483,21 @@ export async function startServer({
       assistant.apply(who, Number(id), Number(option), half === true, confirmed === true),
     rejectProposal: (who, id) => assistant.reject(who, Number(id)),
     saveOutcome: (who, id, outcome) => assistant.saveOutcome(who, Number(id), outcome),
-    report(who, raw) {
-      const text = String(raw).trim().slice(0, 200)
+    report(who, raw, picked) {
+      const quick = picked &&
+        Object.hasOwn(SYMPTOMS, String(picked.symptom)) && {
+          symptom: picked.symptom,
+          place: PLACES.find((p) => p === picked.place) ?? ('' as const),
+        }
+      const text = quick ? quickText(quick) : String(raw).trim().slice(0, 200)
       if (!text) throw new Error('어떤 점이 불편한지 적어 주세요.')
-      const report = { id: ++lastReport, at: Date.now(), who: who.name, text }
+      const report = {
+        id: ++lastReport,
+        at: Date.now(),
+        who: who.name,
+        text,
+        ...(quick && { quick }),
+      }
       reports = [...reports, report].slice(-MAX_REPORTS)
       broadcast({ t: 'reports', reports })
     },
@@ -562,6 +645,8 @@ export async function startServer({
     alerts = next
     broadcast({ t: 'alerts', alerts })
   }, ALERT_MS)
+  service.tick()
+  const slotTimer = setInterval(() => service.tick(), SLOT_MS)
   const watch = setInterval(() => {
     const lost = !client || client.status.phase === 'offline'
     if (lost && performance.now() - offlineSince >= REFIND_MS) void refind()
@@ -581,6 +666,7 @@ export async function startServer({
       closed = true
       clearInterval(flush)
       clearInterval(watch)
+      clearInterval(slotTimer)
       clearInterval(meterTimer)
       clearInterval(alertTimer)
       clearInterval(remoteMeterTimer)

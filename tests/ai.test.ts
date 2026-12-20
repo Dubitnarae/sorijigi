@@ -325,6 +325,25 @@ test('이름 숨기기를 켜면 믹서·채널 맵 이름과 바꾼 사람이 �
   expect(ai.requests[1].results[2]).toContain('6 dB')
 })
 
+test('변경 요약을 AI 가 다시 쓰되, 모아 둔 사실은 남기고 이름 숨기기를 지킨다', async () => {
+  const strip = { id: 'ch/04', kind: '보컬', grp: '', place: '', memo: '', protected: false }
+  await call('saveStrip', { ...strip, name: '김철수' })
+  await call('change', [{ address: VOCAL, value: 1 }])
+  await call('makeHandover', false)
+  await use()
+  await call('saveAi', { ...settings('claude'), hideNames: true })
+  brain = () => ({ text: '보컬을 조금 올렸습니다.' })
+  const { value } = await call('makeHandover', true)
+  expect(value).toMatchObject({ ai: '보컬을 조금 올렸습니다.' })
+  expect(value.text).toContain('김철수')
+  const sent = JSON.stringify(ai.requests.at(-1)!.body)
+  expect(sent).toContain('채널 4 페이더')
+  expect(sent).not.toContain('김철수')
+  brain = () => ({ status: 500 })
+  expect((await call('makeHandover', true)).error).toContain('서버가 바쁩니다')
+  expect((await call('handover')).value.ai).toBe('보컬을 조금 올렸습니다.')
+})
+
 test('AI 도구에는 읽기와 제안만 있다', () => {
   expect(TOOLS.map((t) => t.name).filter((n) => !n.startsWith('get_'))).toEqual([
     'ask_user_choice',

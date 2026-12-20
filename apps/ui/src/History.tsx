@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react'
 import { label, valueText } from '../../../packages/shared/labels.ts'
-import type { DiffItem, Snapshot, Value } from '../../../packages/shared/mixer.ts'
-import { api, toast, tryCall, undo, useStore } from './store.ts'
+import {
+  SCOPES,
+  type ChangeResult,
+  type DiffItem,
+  type Preset,
+  type Scope,
+  type Snapshot,
+  type Value,
+} from '../../../packages/shared/mixer.ts'
+import { HandoverCard } from './Service.tsx'
+import { api, ask, toast, tryCall, undo, useStore } from './store.ts'
 
 const when = (at: number) =>
   new Date(at).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'medium' })
@@ -16,14 +25,140 @@ export function Change({ address, from, to }: { address: string; from: Value; to
   )
 }
 
+type Diff = { title: string; items: DiffItem[]; run: () => Promise<ChangeResult> }
+/** 무엇이 바뀌는지 보여 주고 승인받는다 */
+function Preview({ diff, onClose }: { diff: Diff; onClose: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const usable = diff.items.filter((i) => !i.blocked).length
+  return (
+    <div className="preview">
+      <h4>{diff.title}</h4>
+      {diff.items.length === 0 && <p>지금과 같습니다. 바뀌는 것이 없습니다.</p>}
+      <div className="scroll">
+        {diff.items.map((i) => (
+          <div key={i.address} className={i.blocked ? 'dim' : ''}>
+            <Change address={i.address} from={i.from} to={i.to} />
+            {i.blocked && <small>제외: {i.blocked}</small>}
+          </div>
+        ))}
+      </div>
+      <button
+        className="primary"
+        disabled={!usable || busy}
+        onClick={async () => {
+          setBusy(true)
+          const r = await tryCall(diff.run())
+          setBusy(false)
+          if (r) toast(r.ok ? '바꿨습니다.' : r.text)
+          if (r?.ok) onClose()
+        }}
+      >
+        {busy ? '바꾸는 중…' : `${usable}개 항목 바꾸기`}
+      </button>
+      <button onClick={onClose}>취소</button>
+    </div>
+  )
+}
+
+function Presets() {
+  const admin = useStore((s) => s.me?.role === 'admin')
+  const service = useStore((s) => s.shared.service)
+  const [list, setList] = useState<Preset[]>([])
+  const [name, setName] = useState('')
+  const [scope, setScope] = useState<Scope>('all')
+  const [diff, setDiff] = useState<Diff | null>(null)
+  const load = async () => setList((await tryCall(api.presets())) ?? [])
+  useEffect(() => void load(), [])
+  return (
+    <section className="card">
+      <h3>예배별 프리셋</h3>
+      {admin && (
+        <form
+          className="inline"
+          onSubmit={async (e) => {
+            e.preventDefault()
+            const same = list.some((p) => p.name === name.trim())
+            if (same && !(await ask(`“${name.trim()}” 프리셋을 지금 상태로 덮어씁니다.`))) return
+            if ((await tryCall(api.savePreset(name, scope).then(() => true))) !== true) return
+            setName('')
+            void load()
+          }}
+        >
+          <label>
+            이름
+            <input
+              value={name}
+              maxLength={60}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="예: 주일 2부"
+            />
+          </label>
+          <label>
+            범위
+            <select value={scope} onChange={(e) => setScope(e.target.value as Scope)}>
+              {Object.entries(SCOPES).map(([k, text]) => (
+                <option key={k} value={k}>
+                  {text}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button disabled={!name.trim()}>지금 상태로 저장</button>
+        </form>
+      )}
+      {service && <p className="warn">예배 모드에서는 프리셋을 불러올 수 없습니다.</p>}
+      {diff && <Preview diff={diff} onClose={() => setDiff(null)} />}
+      {!list.length && <p className="dim">저장한 프리셋이 없습니다.</p>}
+      <ul className="list">
+        {list.map((p) => (
+          <li key={p.id}>
+            <span>
+              {p.name}{' '}
+              <small className="dim">
+                {SCOPES[p.scope]} · {when(p.at)}
+              </small>
+            </span>
+            <span className="banks">
+              <button
+                disabled={service}
+                onClick={async () => {
+                  const items = await tryCall(api.presetDiff(p.id))
+                  if (items)
+                    setDiff({
+                      title: `“${p.name}” 프리셋을 불러오면`,
+                      items,
+                      run: () => api.loadPreset(p.id),
+                    })
+                }}
+              >
+                불러오기
+              </button>
+              {admin && (
+                <button
+                  onClick={async () => {
+                    if (!(await ask(`“${p.name}” 프리셋을 지웁니다. 되돌릴 수 없습니다.`))) return
+                    await tryCall(api.deletePreset(p.id))
+                    setDiff(null)
+                    void load()
+                  }}
+                >
+                  지우기
+                </button>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 function Snapshots() {
   const [list, setList] = useState<Snapshot[]>([])
   const [name, setName] = useState('')
-  const [preview, setPreview] = useState<{ snap: Snapshot; items: DiffItem[] } | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [diff, setDiff] = useState<Diff | null>(null)
   const load = async () => setList((await tryCall(api.snapshots())) ?? [])
   useEffect(() => void load(), [])
-  const usable = preview?.items.filter((i) => !i.blocked).length ?? 0
 
   return (
     <section className="card">
@@ -47,36 +182,7 @@ function Snapshots() {
         </label>
         <button>지금 상태 저장</button>
       </form>
-      {preview && (
-        <div className="preview">
-          <h4>
-            “{preview.snap.reason}”({when(preview.snap.at)})으로 돌리면
-          </h4>
-          {preview.items.length === 0 && <p>지금과 같습니다. 바뀌는 것이 없습니다.</p>}
-          <div className="scroll">
-            {preview.items.map((i) => (
-              <div key={i.address} className={i.blocked ? 'dim' : ''}>
-                <Change address={i.address} from={i.from} to={i.to} />
-                {i.blocked && <small>제외: {i.blocked}</small>}
-              </div>
-            ))}
-          </div>
-          <button
-            className="primary"
-            disabled={!usable || busy}
-            onClick={async () => {
-              setBusy(true)
-              const r = await tryCall(api.restore(preview.snap.id))
-              setBusy(false)
-              if (r) toast(r.ok ? '복원했습니다.' : r.text)
-              if (r?.ok) setPreview(null)
-            }}
-          >
-            {busy ? '복원하는 중…' : `${usable}개 항목 복원`}
-          </button>
-          <button onClick={() => setPreview(null)}>취소</button>
-        </div>
-      )}
+      {diff && <Preview diff={diff} onClose={() => setDiff(null)} />}
       <ul className="list">
         {list.map((s) => (
           <li key={s.id}>
@@ -86,7 +192,12 @@ function Snapshots() {
             <button
               onClick={async () => {
                 const items = await tryCall(api.diff(s.id))
-                if (items) setPreview({ snap: s, items })
+                if (items)
+                  setDiff({
+                    title: `“${s.reason}”(${when(s.at)})으로 돌리면`,
+                    items,
+                    run: () => api.restore(s.id),
+                  })
               }}
             >
               차이 보기
@@ -127,7 +238,11 @@ export function History() {
           ))}
         </ul>
       </section>
-      <Snapshots />
+      <div>
+        <HandoverCard />
+        <Presets />
+        <Snapshots />
+      </div>
     </div>
   )
 }

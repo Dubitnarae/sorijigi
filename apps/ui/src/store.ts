@@ -48,6 +48,8 @@ let store: Store = {
   status: null,
   values: {},
   shared: {
+    service: false,
+    slots: [],
     strips: [],
     limits: DEFAULT_LIMITS,
     ai: { fast: null, precise: null, monthlyLimit: 0, hideNames: false },

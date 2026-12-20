@@ -1,19 +1,17 @@
 import { useState } from 'react'
+import {
+  PLACES,
+  quickText,
+  SYMPTOMS,
+  type Place,
+  type QuickPick,
+  type Symptom,
+} from '../../../packages/shared/mixer.ts'
 import { api, toast, tryCall, useStore } from './store.ts'
 
-const SYMPTOMS = [
-  '잘 안 들려요',
-  '너무 커요',
-  '삐 소리가 나요(하울링)',
-  '보컬이 묻혀요',
-  '소리가 찌그러져요',
-  '방송 소리가 이상해요',
-]
-const PLACES = ['앞', '중간', '뒤', '방송', '무대']
-
 /** 글을 쓰지 않고 누르기만 해서 증상을 알린다 */
-export function Quick({ onPick, disabled }: { onPick: (t: string) => void; disabled?: boolean }) {
-  const [place, setPlace] = useState('')
+export function Quick({ onPick }: { onPick: (q: QuickPick) => void }) {
+  const [place, setPlace] = useState<Place | ''>('')
   return (
     <div className="quick">
       <div className="banks">
@@ -25,16 +23,15 @@ export function Quick({ onPick, disabled }: { onPick: (t: string) => void; disab
         ))}
       </div>
       <div className="symptoms">
-        {SYMPTOMS.map((s) => (
+        {(Object.keys(SYMPTOMS) as Symptom[]).map((symptom) => (
           <button
-            key={s}
-            disabled={disabled}
+            key={symptom}
             onClick={() => {
-              onPick(place ? `${place}에서 들었을 때: ${s}` : s)
+              onPick({ symptom, place })
               setPlace('')
             }}
           >
-            {s}
+            {SYMPTOMS[symptom]}
           </button>
         ))}
       </div>
@@ -45,8 +42,8 @@ export function Quick({ onPick, disabled }: { onPick: (t: string) => void; disab
 /** 신고자의 화면 */
 export function ReportForm() {
   const [text, setText] = useState('')
-  const send = async (t: string) => {
-    if ((await tryCall(api.report(t).then(() => true))) !== true) return false
+  const send = async (t: string, quick?: QuickPick) => {
+    if ((await tryCall(api.report(t, quick).then(() => true))) !== true) return false
     toast('방송실에 알렸습니다.')
     return true
   }
@@ -56,7 +53,7 @@ export function ReportForm() {
         <strong>방송실에 알리기</strong>
       </header>
       <p className="dim">어디서 어떤 소리가 불편한지 눌러 주세요.</p>
-      <Quick onPick={(t) => void send(t)} />
+      <Quick onPick={(q) => void send(quickText(q), q)} />
       <form
         className="inline"
         onSubmit={async (e) => {
@@ -92,6 +89,18 @@ export function Reports({ onAsk }: { onAsk: () => void }) {
               {new Date(r.at).toLocaleTimeString('ko', { hour: '2-digit', minute: '2-digit' })}
             </small>
           </span>
+          {r.quick && (
+            <button
+              onClick={async () => {
+                const done = await tryCall(api.diagnose(r.quick!).then(() => true))
+                if (!done) return
+                void tryCall(api.closeReport(r.id))
+                onAsk()
+              }}
+            >
+              바로 진단
+            </button>
+          )}
           {ai && (
             <button
               disabled={busy}

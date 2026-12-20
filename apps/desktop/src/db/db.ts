@@ -16,6 +16,10 @@ export function openDb(path: string) {
       id INTEGER PRIMARY KEY, at INTEGER NOT NULL, reason TEXT NOT NULL,
       auto INTEGER NOT NULL, data TEXT NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS presets (
+      id INTEGER PRIMARY KEY, at INTEGER NOT NULL, name TEXT NOT NULL UNIQUE,
+      scope TEXT NOT NULL, data TEXT NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS strips (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, grp TEXT NOT NULL,
       place TEXT NOT NULL, protected INTEGER NOT NULL, memo TEXT NOT NULL

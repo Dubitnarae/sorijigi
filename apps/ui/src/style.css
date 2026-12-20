@@ -76,6 +76,7 @@ footer {
 
 .inline {
   display: flex;
+  flex-wrap: wrap;
   align-items: end;
   gap: 8px;
 }
@@ -83,7 +84,12 @@ footer {
 .inline label {
   display: grid;
   gap: 4px;
-  flex: 1;
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.inline input {
+  min-width: 0;
 }
 
 .inline button {
@@ -533,6 +539,7 @@ dialog button {
 
 .chat header {
   display: flex;
+  gap: 8px;
   justify-content: space-between;
   align-items: center;
 }
@@ -694,6 +701,41 @@ input.vertical {
 
 .small-only {
   display: none;
+}
+
+/* 예배 모드: 화면 둘레를 보라색으로 */
+.service-edge {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  border: 4px solid #a066e0;
+  pointer-events: none;
+}
+
+.serving {
+  color: #c79bf2;
+}
+
+.slot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.slot input:not([type]) {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.handover {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lessons {
+  padding: 4px 12px;
+  border-left: 3px solid #a066e0;
 }
 
 @media (max-width: 1000px) {

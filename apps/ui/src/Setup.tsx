@@ -9,6 +9,7 @@ import {
 } from '../../../packages/shared/mixer.ts'
 import { AiSetup } from './AiSetup.tsx'
 import { Remote } from './Remote.tsx'
+import { Schedule } from './Service.tsx'
 import { api, ask, toast, tryCall, useStore } from './store.ts'
 
 function StripRow({ id }: { id: string }) {
@@ -177,10 +178,14 @@ function LimitsForm() {
 }
 
 function Backup() {
+  const local = useStore((s) => s.me?.local)
   return (
     <section className="card">
       <h3>설정 백업</h3>
-      <p className="dim">채널 맵과 한도를 파일 하나로 저장하고 다시 불러옵니다.</p>
+      <p className="dim">
+        채널 맵, 한도, 예배 시간표, 프리셋을 파일 하나로 저장하고 다시 불러옵니다. 불러오기는 방송실
+        PC에서만 됩니다.
+      </p>
       <button
         onClick={async () => {
           const json = await tryCall(api.exportAll())
@@ -194,22 +199,28 @@ function Backup() {
       >
         내보내기
       </button>
-      <label className="file">
-        가져오기
-        <input
-          type="file"
-          accept=".json"
-          onChange={async (e) => {
-            const file = e.target.files?.[0]
-            e.target.value = ''
-            if (!file || !(await ask('지금 채널 맵과 한도를 파일 내용으로 바꿉니다.'))) return
-            await api.importAll(await file.text()).then(
-              () => toast('가져왔습니다.'),
-              (err: Error) => toast(err.message),
-            )
-          }}
-        />
-      </label>
+      {local && (
+        <label className="file">
+          가져오기
+          <input
+            type="file"
+            accept=".json"
+            onChange={async (e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ''
+              if (
+                !file ||
+                !(await ask('지금 채널 맵·한도·시간표·프리셋을 파일 내용으로 바꿉니다.'))
+              )
+                return
+              await api.importAll(await file.text()).then(
+                () => toast('가져왔습니다.'),
+                (err: Error) => toast(err.message),
+              )
+            }}
+          />
+        </label>
+      )}
     </section>
   )
 }
@@ -222,6 +233,7 @@ export function Settings({ connect }: { connect: React.ReactNode }) {
         <LimitsForm />
       </div>
       <div>
+        <Schedule />
         <Remote />
         <Backup />
         {connect}
