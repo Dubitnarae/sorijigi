@@ -260,10 +260,11 @@ export function explain(e: unknown): string {
   if (status === 401 || status === 403 || /api key not valid/i.test(message))
     return 'API 키가 맞지 않습니다. 설정에서 키를 다시 넣어 주세요.'
   if (status === 404) return '그 이름의 모델이 없습니다. 설정에서 모델을 다시 골라 주세요.'
-  if (status === 402 || /credit balance|billing/i.test(message))
-    return 'AI 회사 계정의 잔액이나 결제 설정을 확인해 주세요.'
+  // Gemini 는 분당 한도에 걸려도 billing 이라는 말을 넣으므로 429 를 먼저 본다
   if (status === 429)
     return 'AI 회사의 사용 한도에 걸렸습니다. 잠시 뒤에 다시 하거나 계정 잔액을 확인해 주세요.'
+  if (status === 402 || /credit balance|billing/i.test(message))
+    return 'AI 회사 계정의 잔액이나 결제 설정을 확인해 주세요.'
   if (status && status >= 500) return 'AI 회사 서버가 바쁩니다. 잠시 뒤에 다시 해 주세요.'
   if (status) return `AI 회사가 요청을 받지 않았습니다(${status}). ${message.slice(0, 200)}`
   return 'AI 회사에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.'

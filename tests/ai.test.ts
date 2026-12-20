@@ -9,6 +9,7 @@ import type {
   ServerMessage,
   Shared,
 } from '../packages/shared/mixer.ts'
+import { explain } from '../apps/desktop/src/ai/providers.ts'
 import { TOOLS } from '../apps/desktop/src/ai/tools.ts'
 import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
 import { startServer } from '../apps/desktop/src/server/server.ts'
@@ -161,6 +162,12 @@ test.each(all)('%s: 모델 목록·연결 시험·거절·오류', async (provid
   brain = () => ({ status: 401 })
   expect((await ask()).text).toContain('API 키가 맞지')
   expect((await call('testAi', settings(provider).fast)).error).toContain('API 키가 맞지')
+})
+
+test('분당 한도를 잔액 문제로 잘못 안내하지 않는다', () => {
+  const quota = 'You exceeded your current quota, please check your plan and billing details.'
+  expect(explain({ status: 429, message: quota })).toContain('사용 한도')
+  expect(explain({ status: 400, message: 'Your credit balance is too low' })).toContain('잔액')
 })
 
 test('키는 잠가서 저장하고 화면과 내보내기에 내주지 않는다', async () => {

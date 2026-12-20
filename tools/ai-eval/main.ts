@@ -22,6 +22,7 @@ if (!provider || !model || !key) {
   process.exit(1)
 }
 const METER_MS = 1500 // 미터가 쌓이고 하울링으로 판단될 때까지
+const LIMIT_WAIT_MS = 65_000 // 분당 한도가 풀릴 때까지
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /** 선택지 가운데 하나라도 원하는 방향이면 맞은 것으로 본다 */
@@ -49,9 +50,11 @@ const cast: StripInfo = {
   memo: '',
 }
 let right = 0
+let retries = 0
 let cost = 0
 const times: number[] = []
-for (const [n, c] of CASES.entries()) {
+for (let n = 0; n < CASES.length; n++) {
+  const c = CASES[n]
   const sim = await startSim(0)
   sim.scene = c.scene ?? 'normal'
   for (const [address, value] of Object.entries(c.set ?? {})) sim.set(address, value)
@@ -94,12 +97,29 @@ for (const [n, c] of CASES.entries()) {
   const start = performance.now()
   await assistant.ask({ name: '평가', role: 'admin' }, c.say, false)
   const seconds = (performance.now() - start) / 1000
-  times.push(seconds)
   const { items, spent } = assistant.chat()
   const item = items.at(-1)!
+  cost += spent
+  // 답을 못 받은 것은 틀린 답이 아니다. 한도면 기다렸다 다시 묻고, 그래도 안 되면 채점하지 않고 멈춘다
+  const limited = item.role === 'note' && item.text.includes('사용 한도')
+  if (limited || (item.role === 'note' && !spent)) {
+    assistant.close()
+    client.close()
+    sim.close()
+    db.close()
+    if (!limited || ++retries > 3) {
+      console.log(`${n + 1}번에서 멈춤(채점 안 함): ${item.text}`)
+      process.exit(1)
+    }
+    console.log(`  사용 한도에 걸려 ${LIMIT_WAIT_MS / 1000}초 기다립니다…`)
+    await wait(LIMIT_WAIT_MS)
+    n--
+    continue
+  }
+  retries = 0
+  times.push(seconds)
   const ok = matches(item, c.want)
   if (ok) right++
-  cost += spent
   const moves = item.proposal?.options.map((o) =>
     o.items.map((i) => `${i.address} ${i.from} → ${i.to}`).join(', '),
   )
