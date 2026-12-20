@@ -28,6 +28,7 @@ const LOW_DB = -10
 const TOP_DB = 10
 const OPTIONS = 3
 const ITEMS = 4
+const IDLE_MS = 30_000
 const RECENT_MS = 10 * 60_000
 
 export async function diagnose(
@@ -185,9 +186,14 @@ export async function diagnose(
         items: [{ address: gain, value: num(gain) + by('gain', 3) }],
       })
     return answer(
-      num('/main/st/mix/fader') < -20
-        ? '메인 페이더가 많이 내려가 있습니다. 전체가 작게 들리면 관리자가 메인을 올려야 합니다.'
-        : '',
+      [
+        num('/main/st/mix/fader') < -20 &&
+          '메인 페이더가 많이 내려가 있습니다. 전체가 작게 들리면 관리자가 메인을 올려야 합니다.',
+        place === '뒤' &&
+          '앞에서는 잘 들리고 뒤에서만 작다면 스피커 소리가 닿지 않는 것입니다. 키우면 앞만 시끄러워지니 스피커 방향을 먼저 봐 주세요.',
+      ]
+        .filter(Boolean)
+        .join('\n'),
       drafts,
     )
   }
@@ -284,13 +290,25 @@ export async function diagnose(
           ],
         })
     }
+    // 켜진 마이크가 많을수록 쉽게 울린다. 말하지 않는 동안일 수도 있어 카드로 만들지 않고 알려만 준다
+    const idle = channels.filter(
+      (s) =>
+        MICS.includes(s.kind) &&
+        !mutedBy(values, number(s.id)).length &&
+        num(fader(s.id)) > QUIET_DB &&
+        meter(s.id, IDLE_MS)?.noSignal,
+    )
     return answer(
       [
         heard
           ? `${heard.hz} Hz 근처에서 삐 소리(하울링)가 의심됩니다.`
           : '지금은 삐 소리가 잡히지 않습니다. 또 나면 바로 다시 눌러 주세요.',
+        idle.length > 0 &&
+          `켜져 있지만 소리가 없는 마이크: ${idle.map((s) => name(s.id)).join(', ')}. 안 쓰는 것이면 먼저 꺼 주세요.`,
         '심하면 그 마이크 페이더부터 내리고, 마이크가 스피커나 모니터를 향하지 않게 해 주세요.',
-      ].join('\n'),
+      ]
+        .filter(Boolean)
+        .join('\n'),
       drafts,
     )
   }

@@ -205,6 +205,20 @@ test('하울링: 조금 전에 올린 것을 먼저 내리고, 울리는 주파�
   expect(JSON.stringify(options(await press('feedback')))).not.toContain('/eq/')
 })
 
+test('하울링: 켜져 있는데 소리가 없는 마이크를 알려 주고, 꺼진 것은 빼며, 뒤쪽 문제는 스피커를 먼저 보게 한다', async () => {
+  // 앞 장면의 소리가 남지 않게 새로 연결한다
+  sim.scene = 'dead'
+  await pc.call('connect', '127.0.0.1')
+  await vi.waitFor(() => expect(pc.seen.ready).toBe(true), { timeout: 4000 })
+  await play('dead')
+  expect((await press('feedback')).text).toMatch(/소리가 없는 마이크: .*설교/)
+  expect((await press('quiet', '뒤', 'ch/04')).text).toContain('스피커 방향')
+  expect((await press('quiet', '앞', 'ch/04')).text).not.toContain('스피커 방향')
+  sim.set('/ch/01/mix/on', false)
+  await play('dead', 100)
+  expect((await press('feedback')).text).not.toContain('소리가 없는 마이크')
+})
+
 test('방송: 송출 버스가 없으면 알려 주고, 있으면 크기를 본다', async () => {
   expect((await press('broadcast')).text).toContain('채널 맵')
   await strip('bus/16', { name: '유튜브', kind: '방송 송출' })
