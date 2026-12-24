@@ -31,6 +31,7 @@ import {
   type SupportState,
   type Values,
 } from '../../../../packages/shared/mixer.ts'
+import type { IeumBy, IeumResult, IeumStatus } from '../../../../packages/shared/ieum.ts'
 import { Assistant, type Secret } from '../ai/assistant.ts'
 import type { Db } from '../db/db.ts'
 import { NO_LOG, scrub, type Log } from '../log.ts'
@@ -46,6 +47,7 @@ import { summarize } from '../state/summary.ts'
 import { naming, TOOLS } from '../ai/tools.ts'
 import type { Updater } from '../updater.ts'
 import type { Sim } from '../../../../tools/x32-sim/sim.ts'
+import { openIeum, type IeumPlace } from './ieum.ts'
 import { mask, supportKey, type OpenTunnel, type Tunnel } from './support.ts'
 import { createAccess, isLan, lanAddresses, type Session } from './access.ts'
 
@@ -69,6 +71,8 @@ const HOT_DB = -3 // 메인이 이보다 크면 소리를 키우는 제안을 �
 const SILENT_MS = 30_000
 const ALERT_LOG_MS = 60_000 // 깜빡이는 경고로 기록이 넘치지 않게 한다
 const LOG_CHANGES = 5000
+const IEUM_METER_MS = 1000
+const IEUM_FINDINGS = 5
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -134,6 +138,8 @@ export type Options = {
   version?: string
   /** 원격 지원 때 인터넷 쪽 문을 연다. 없으면 원격 지원을 쓸 수 없다 */
   openTunnel?: OpenTunnel
+  /** 이음길에 내주는 창구를 열 곳. 없으면 열지 않는다 */
+  ieum?: IeumPlace
   /** 시험용 가짜 AI 서버 */
   aiURL?: string
 }
@@ -155,6 +161,7 @@ export async function startServer({
   updater,
   version = '',
   openTunnel,
+  ieum,
   aiURL,
 }: Options) {
   let client: X32Client | undefined
@@ -647,6 +654,95 @@ export async function startServer({
       findings: precheck(values, settings.strips(), base?.gains),
     }
   }
+  // ── 이음 창구: 이음길이 보는 것과 부를 수 있는 것 ──
+  /** 같은 경고가 언제부터 이어졌는지 */
+  const alertSince = new Map<string, number>()
+  function ieumAlerts(offline: boolean) {
+    const found = new Map<string, { level: 'warn' | 'bad'; text: string }>()
+    if (offline && engine.service)
+      found.set('mixer', {
+        level: 'bad',
+        text: '예배 모드인데 믹서와 연결이 끊겼습니다. 믹서의 전원과 랜선을 확인해 주세요.',
+      })
+    // 하울링은 주파수가 조금씩 달라져도 한 문제로 본다
+    for (const { kind, ch, text } of alerts) {
+      const id = ch ? `${kind}-${ch}` : kind
+      if (!found.has(id)) found.set(id, { level: 'warn', text: ch ? `채널 ${ch}: ${text}` : text })
+    }
+    for (const id of alertSince.keys()) if (!found.has(id)) alertSince.delete(id)
+    return [...found].map(([id, a]) => {
+      if (!alertSince.has(id)) alertSince.set(id, Date.now())
+      return { id, ...a, at: alertSince.get(id)! }
+    })
+  }
+  function ieumStatus(): IeumStatus {
+    const phase = client?.status.phase ?? 'offline'
+    const on = engine.service
+    const list = ieumAlerts(phase === 'offline')
+    const mixer = { ready: '믹서 연결됨', syncing: '믹서를 읽는 중', offline: '믹서와 끊김' }[phase]
+    const meter = (id: string, label: string, key: string) => {
+      const s = phase === 'ready' ? analysis.summary(key, IEUM_METER_MS) : undefined
+      const value = !s ? '–' : s.noSignal ? '소리 없음' : `${Math.round(s.peak)} dB`
+      return { id, label, value, bar: s ? Math.min(1, Math.max(0, (s.peak + 60) / 60)) : 0 }
+    }
+    const air = settings.strips().find((s) => s.kind === '방송 송출')
+    const stop = demo ? { blocked: '소리지기가 데모 모드입니다.' } : undefined
+    const wait = phase === 'ready' ? undefined : { blocked: '믹서와 연결된 뒤에 할 수 있습니다.' }
+    return {
+      level: list.some((a) => a.level === 'bad')
+        ? 'bad'
+        : demo || phase !== 'ready' || list.length
+          ? 'warn'
+          : 'ok',
+      headline: demo ? '데모 모드' : on ? '예배 모드' : '예배 모드 꺼짐',
+      detail: [mixer, engine.viewOnly && '보기만'].filter(Boolean).join(' · '),
+      metrics: [
+        meter('main', '메인 소리', 'main/1'),
+        ...(air ? [meter('air', '방송으로 가는 소리', air.id.replace('/0', '/'))] : []),
+      ],
+      alerts: list,
+      actions: [
+        { id: 'service.on', label: '예배 모드 켜기', auto: true, done: on, ...stop },
+        { id: 'service.off', label: '예배 모드 끄기', auto: true, done: !on, ...stop },
+        { id: 'precheck', label: '예배 전 점검', auto: true, ...wait, ...stop },
+      ],
+    }
+  }
+  async function ieumRun(action: string, by: IeumBy): Promise<IeumResult> {
+    const who = by.how === 'auto' ? '이음길' : `이음길 · ${by.name}`
+    log.add('ieum', { action, who, how: by.how })
+    if (action === 'precheck') {
+      const bad = (await checkNow()).findings.filter((f) => f.bad)
+      if (!bad.length) return { ok: true, text: '걸린 것이 없습니다.' }
+      // 채널 이름이 들어 있다. 이음길은 「」 안의 글을 원격 지원에서 가린다
+      const lines = bad.slice(0, IEUM_FINDINGS).map((f) => `「${f.text.replace(/[「」]/g, "'")}」`)
+      const more = bad.length - lines.length
+      return {
+        ok: true,
+        text: [`살펴볼 것 ${bad.length}개`, ...lines, ...(more ? [`그 밖에 ${more}개`] : [])].join(
+          '\n',
+        ),
+      }
+    }
+    const on = action === 'service.on'
+    if (engine.service === on)
+      return { ok: true, already: true, text: `이미 예배 모드가 ${on ? '켜져' : '꺼져'} 있습니다.` }
+    // 소리지기 화면에서와 같다
+    if (!on && by.role !== 'admin' && by.how !== 'auto')
+      return {
+        ok: false,
+        need: 'no',
+        text: '예배 모드를 끄는 것은 관리자나 시간표만 할 수 있습니다.',
+      }
+    service.set(on)
+    return { ok: true, text: `예배 모드를 ${on ? '켰습니다' : '껐습니다'}.` }
+  }
+  /** 그동안 바꾼 것. 사람이 적은 이름은 빼고, 바꾼 것이 없으면 비운다 */
+  const ieumJournal = (from: number, to: number) =>
+    !demo && engine.between(from, to).length
+      ? [{ at: to, text: facts(from, to, true), ok: true }]
+      : []
+
   /** 화면이 부를 수 있는 기능. 인자는 밖에서 온 값이므로 그대로 믿지 않는다 */
   const api: {
     [K in Exclude<keyof Api, 'login' | 'resume' | 'change' | 'logout'>]: (
@@ -1050,12 +1146,23 @@ export async function startServer({
   // 켜지 못해도 앱은 떠야 한다. 이유는 설정 화면에 보인다
   if (db.getSetting('remote') === 'on') await setRemote(true).catch(() => {})
 
+  const ieumFail = (e: unknown) => log.add('ieum-fail', { error: scrub(String(e)) })
+  // 열지 못해도 이음길에 보이지 않을 뿐이다
+  const gate =
+    ieum &&
+    (await openIeum({
+      ...ieum,
+      ...{ version, ui: `${url}/` },
+      ...{ status: ieumStatus, run: ieumRun, journal: ieumJournal, fail: ieumFail },
+    }).catch((e) => void ieumFail(e)))
+
   return {
     url,
     inService: () => engine.service,
     remoteURL: () => remote && `http://127.0.0.1:${remote.port}`,
     close() {
       closed = true
+      gate?.close()
       clearInterval(flush)
       clearInterval(watch)
       clearInterval(slotTimer)

@@ -42,6 +42,11 @@ else {
         devOrigin: dev && new URL(dev).origin,
         updater,
         version: app.getVersion(),
+        // 이음길(방송실 통합 관제)이 이 폴더를 보고 붙는다
+        ieum: {
+          folder: join(app.getPath('appData'), 'ieum', 'links'),
+          exe: app.isPackaged ? process.execPath : '',
+        },
         openTunnel: tunnelWith(
           join(app.isPackaged ? process.resourcesPath : 'vendor', 'cloudflared.exe'),
         ),
