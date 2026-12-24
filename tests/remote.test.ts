@@ -198,6 +198,15 @@ test('PIN 없이는 아무것도 볼 수 없고, 5번 틀리면 잠긴다', asyn
   expect((await x.call('login', 'x', HELPER)).error).toBeUndefined()
 })
 
+test('사이에 맞는 PIN을 넣어도 틀린 횟수는 그대로 센다', async () => {
+  const wrong = async () =>
+    (await (await open(server.remoteURL()!)).call('login', 'x', '0000')).error
+  for (let n = 0; n < 4; n++) expect(await wrong()).toContain('맞지 않')
+  await tablet('앞 태블릿', HELPER)
+  expect(await wrong()).toContain('맞지 않')
+  expect(await wrong()).toContain('1분')
+})
+
 test('다시 들어올 때는 PIN이 필요 없고, 12시간이 지나거나 끊으면 끝난다', async () => {
   const a = await tablet('앞 태블릿', HELPER)
   const twin = await tablet('앞 태블릿', HELPER)

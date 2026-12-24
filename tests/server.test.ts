@@ -1,12 +1,12 @@
 import { once } from 'node:events'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import type { MixerInfo, MixerStatus, ServerMessage, Values } from '../packages/shared/mixer.ts'
 import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
-import { startServer } from '../apps/desktop/src/server/server.ts'
+import { startServer, uiFile } from '../apps/desktop/src/server/server.ts'
 import { startSim, type Sim } from '../tools/x32-sim/sim.ts'
 
 let sim: Sim
@@ -149,10 +149,20 @@ test('다른 웹사이트에서는 붙을 수 없고, 화면 폴더 밖의 파�
   const bad = new WebSocket(server.url.replace('http', 'ws'), { origin: 'https://example.com' })
   const [err] = await once(bad, 'error')
   expect(String(err)).toContain('401')
+  const blank = new WebSocket(server.url.replace('http', 'ws'))
+  expect(String((await once(blank, 'error'))[0])).toContain('401')
   expect(await (await fetch(server.url)).text()).toContain('화면')
   writeFileSync(join(dir, '..', 'sorijigi-secret.txt'), 'x')
   for (const p of ['/..%2fsorijigi-secret.txt', '/..%5csorijigi-secret.txt', '/%00', '/없음'])
     expect((await fetch(server.url + p)).status, p).toBe(404)
+})
+
+test('화면 파일은 화면 폴더 안에서만 찾는다', () => {
+  const ui = 'C:\\앱\\out\\renderer'
+  expect(uiFile(ui, '/', win32)).toBe(`${ui}\\index.html`)
+  expect(uiFile(ui, '/assets/a.js?v=1', win32)).toBe(`${ui}\\assets\\a.js`)
+  for (const bad of ['/..%5c..%5cx', '/%5c..%5c..%5cx', '/a/..%5c..%5cx', '/..%2f..%2fx'])
+    expect(uiFile(ui, bad, win32)).toBeUndefined()
 })
 
 test('예배 전 점검은 저장한 게인과 견주고 믹서에 쓰지 않는다', async () => {

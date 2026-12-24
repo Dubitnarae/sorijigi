@@ -37,7 +37,7 @@ export function createAccess(db: Db) {
   }
   // shortcut: 세션은 메모리에만 있어 앱을 다시 켜면 PIN 을 다시 넣는다. 불편하면 DB 에 저장한다
   const sessions = new Map<string, Session>()
-  const tries = new Map<string, { count: number; until: number }>()
+  const tries = new Map<string, { count: number; at: number }>()
   let lastId = 0
 
   const roleOf = async (pin: string): Promise<Role | undefined> => {
@@ -76,15 +76,17 @@ export function createAccess(db: Db) {
         .trim()
         .slice(0, 20)
       if (!name) throw new Error('누구인지 알 수 있게 이름을 적어 주세요.')
-      const t = tries.get(ip) ?? { count: 0, until: 0 }
-      if (t.until > Date.now())
-        throw new Error('PIN을 여러 번 틀렸습니다. 1분 뒤에 다시 해 주세요.')
+      for (const [from, t] of tries) if (Date.now() - t.at >= LOCK_MS) tries.delete(from)
+      const t = tries.get(ip) ?? { count: 0, at: 0 }
+      if (t.count >= TRIES) throw new Error('PIN을 여러 번 틀렸습니다. 1분 뒤에 다시 해 주세요.')
       // 여러 개를 한꺼번에 보내도 세도록 확인하기 전에 먼저 센다
-      if (++t.count >= TRIES) Object.assign(t, { count: 0, until: Date.now() + LOCK_MS })
+      t.count++
+      t.at = Date.now()
       tries.set(ip, t)
       const role = await roleOf(String(pin ?? '').slice(0, 12))
       if (!role) throw new Error('PIN이 맞지 않습니다.')
-      tries.delete(ip)
+      // 맞힌 이번 것만 뺀다
+      t.count--
 
       drop((s) => !alive(s))
       // 기록에서 누가 했는지 헷갈리지 않게 같은 이름에는 번호를 붙인다

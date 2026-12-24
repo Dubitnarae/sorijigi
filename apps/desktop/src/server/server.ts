@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { isIPv4 } from 'node:net'
 import { once } from 'node:events'
-import { extname, join, normalize } from 'node:path'
+import nodePath, { extname } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
 import {
   headampUsers,
@@ -104,6 +104,13 @@ export const DEMO_STRIPS = [
   { id: 'bus/16', name: '유튜브 방송', kind: '방송 송출' },
 ]
 
+/** 주소가 가리키는 화면 파일. 화면 폴더 안이 아니면 없다 */
+export function uiFile(uiDir: string, address: string, { join, sep } = nodePath) {
+  const path = decodeURIComponent(new URL(address, 'http://x').pathname)
+  const file = join(uiDir, path.endsWith('/') ? 'index.html' : path)
+  return file.startsWith(join(uiDir, sep)) ? file : undefined
+}
+
 export type Options = {
   db: Db
   /** AI 설정과 기록 내보내기에 쓰는 실제 DB. 데모가 아니면 db 와 같다 */
@@ -197,8 +204,8 @@ export async function startServer({
 
   const files = async (req: IncomingMessage, res: ServerResponse) => {
     try {
-      const path = normalize(decodeURIComponent(new URL(req.url!, 'http://x').pathname))
-      const file = join(uiDir, path.endsWith('\\') || path.endsWith('/') ? 'index.html' : path)
+      const file = uiFile(uiDir, req.url!)
+      if (!file) throw new Error('화면 폴더 밖')
       const body = await readFile(file)
       res.writeHead(200, {
         'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
@@ -215,11 +222,12 @@ export async function startServer({
   await once(http, 'listening')
   const url = `http://127.0.0.1:${(http.address() as { port: number }).port}`
 
-  // 다른 웹사이트가 이 PC 의 서버에 몰래 붙지 못하게 출처를 확인한다
+  // 다른 웹사이트가 이 PC 의 서버에 몰래 붙지 못하게 출처를 확인한다. 출처를 적지 않은 것도 받지 않는다
   const wss = new WebSocketServer({
     server: http,
     maxPayload: 32 << 20, // 프리셋이 든 백업 파일은 몇 MB 가 된다
-    verifyClient: ({ origin }: { origin: string }) => origin === url || origin === devOrigin,
+    verifyClient: ({ origin }: { origin?: string }) =>
+      !!origin && (origin === url || origin === devOrigin),
   })
   const peers = new Set<Peer>()
   const send = (ws: WebSocket, msg: ServerMessage) => {
@@ -374,7 +382,7 @@ export async function startServer({
     const wssSupport = new WebSocketServer({
       server,
       maxPayload: SUPPORT_BODY,
-      verifyClient: ({ origin }: { origin: string }) => origin === mine.tunnel?.url,
+      verifyClient: ({ origin }: { origin?: string }) => !!origin && origin === mine.tunnel?.url,
     })
     const mine: Support = {
       http: server,
