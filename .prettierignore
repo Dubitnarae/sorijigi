@@ -3,3 +3,4 @@ dist/
 docs/
 레퍼런스/
 package-lock.json
+packages/shared/sorigil.json

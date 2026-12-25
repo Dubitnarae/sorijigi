@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { guessKind, two } from '../../../packages/shared/mixer.ts'
 import { CHECKS, gainStep, judge } from '../../../packages/shared/soundcheck.ts'
-import { Precheck } from './Precheck.tsx'
+import { Checklist, Precheck } from './Precheck.tsx'
 import { useName } from './Mixer.tsx'
 import { change, onMeters, useStore } from './store.ts'
 
@@ -68,6 +68,7 @@ export function LineCheck() {
   return (
     <div className="page">
       <Precheck />
+      <Checklist />
       <h2>라인 체크</h2>
       <p className="dim">
         시작을 누르고 마이크와 악기를 하나씩 평소 크기로 소리 내 주세요. 채널마다 가장 컸던 소리로

@@ -1,14 +1,37 @@
 // 배우기 모드의 설명. 인터넷이 없어도 보이고, 더 자세한 것은 소리길 매뉴얼로 잇는다.
 import type { Symptom } from './mixer.ts'
+import content from './sorigil.json' with { type: 'json' }
+
+type CheckItem = { id: string; text: string; critical?: boolean; detail?: string }
+export type Trouble = {
+  id: string
+  title: string
+  start: string
+  /** ask 는 묻는 것, do 는 해 볼 것. 둘 중 하나만 있다 */
+  nodes: Record<
+    string,
+    { ask?: string; do?: string; options: { label: string; next?: string; end?: string }[] }
+  >
+}
+// shortcut: 소리길 글에 사진(photo, hotspot)이 붙어도 보이지 않음. 소리길이 장비 사진을 넣으면 함께 가져온다
+/** 믹서로는 알 수 없는 것(전원, 배터리, 마이크 위치)을 짚어 주는 글. 원본은 소리길이다(npm run sorigil) */
+export const {
+  checklist: CHECKLIST,
+  troubles: TROUBLES,
+  leader: LEADER,
+} = content as unknown as {
+  checklist: { title: string; sections: { title: string; items: CheckItem[] }[] }
+  troubles: Trouble[]
+  leader: string
+}
+export const CHECK_ITEMS = CHECKLIST.sections.flatMap((s) => s.items)
+/** 진단한 증상에 맞는 안내 */
+export const GUIDES: Partial<Record<Symptom, string>> = {
+  feedback: 'howling',
+  quiet: 'no-sound',
+}
 
 const MANUAL = 'https://dubitnarae.github.io/sorigil/#/'
-/** 믹서로는 알 수 없는 것(전원, 배터리, 마이크 위치)을 차례로 짚어 주는 소리길 화면 */
-export const CHECKLIST = `${MANUAL}check`
-export const WIRELESS = `${MANUAL}trouble/wireless-drop`
-export const GUIDES: Partial<Record<Symptom, string>> = {
-  feedback: `${MANUAL}trouble/howling`,
-  quiet: `${MANUAL}trouble/no-sound`,
-}
 
 export type Lesson = { title: string; text: string; link: string }
 const LESSONS: [RegExp, Lesson][] = [

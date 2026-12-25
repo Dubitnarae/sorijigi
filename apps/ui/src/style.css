@@ -1211,3 +1211,35 @@ input.vertical {
   gap: 4px;
   margin-bottom: 12px;
 }
+
+.guide,
+.guides {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.checklist fieldset {
+  margin: 8px 0;
+  padding: 0;
+  border: 0;
+}
+
+.checklist legend {
+  font-weight: 700;
+}
+
+.checklist label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+}
+
+.checklist input {
+  flex: none;
+}
+
+.checklist small {
+  display: block;
+}

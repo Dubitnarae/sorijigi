@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CHECKLIST } from '../../../packages/shared/learn.ts'
+import { CHECK_ITEMS, CHECKLIST } from '../../../packages/shared/learn.ts'
 import type { Precheck as Result } from '../../../packages/shared/mixer.ts'
 import { api, ask, toast, tryCall, useStore } from './store.ts'
 
@@ -80,12 +80,55 @@ export function Precheck() {
           </p>
         </div>
       )}
-      <p>
-        배터리·앰프 전원처럼 직접 봐야 하는 것은{' '}
-        <a href={CHECKLIST} target="_blank" rel="noreferrer">
-          소리길 체크리스트
-        </a>
+    </section>
+  )
+}
+
+/** 믹서로는 알 수 없어 사람이 직접 보는 것. 어느 기기에서 체크해도 모두에게 보인다 */
+export function Checklist() {
+  const checks = useStore((s) => s.shared.checks)
+  const support = useStore((s) => s.me?.support)
+  const online = useStore((s) => s.online)
+  const done = CHECK_ITEMS.filter((i) => checks[i.id]).length
+  const must = CHECK_ITEMS.filter((i) => i.critical && !checks[i.id]).length
+  return (
+    <section className="card checklist">
+      <h3>준비 체크리스트 · {CHECKLIST.title}</h3>
+      <p className="dim">
+        직접 봐야 하는 것입니다. 휴대폰·태블릿에서 체크해도 여기에 모이고, 날이 바뀌면 비워집니다.
       </p>
+      <p role="status" className={must ? 'warn' : done === CHECK_ITEMS.length ? 'check ok' : ''}>
+        {done}/{CHECK_ITEMS.length} 했습니다{must > 0 && ` · 필수 ${must}개 남음`}
+      </p>
+      {CHECKLIST.sections.map((s) => (
+        <fieldset key={s.title}>
+          <legend>{s.title}</legend>
+          {s.items.map((i) => {
+            const by = checks[i.id]
+            return (
+              <label key={i.id}>
+                <input
+                  type="checkbox"
+                  checked={!!by}
+                  disabled={!online || support}
+                  onChange={(e) => tryCall(api.check(i.id, e.target.checked))}
+                />
+                <span>
+                  {i.critical && <b className="warn">필수 </b>}
+                  {i.text}
+                  {i.detail && <small className="dim">{i.detail}</small>}
+                  {by && (
+                    <small className="check ok">
+                      {by.who} ·{' '}
+                      {new Date(by.at).toLocaleTimeString('ko-KR', { timeStyle: 'short' })}
+                    </small>
+                  )}
+                </span>
+              </label>
+            )
+          })}
+        </fieldset>
+      ))}
     </section>
   )
 }

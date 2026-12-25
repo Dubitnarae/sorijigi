@@ -28,6 +28,7 @@
 - npm run sim: 가상 믹서 실행
 - npm test: 전체 테스트
 - npm run eval -- claude 모델이름: AI 평가 30문장(환경 변수 SORIJIGI_AI_KEY, 실제 요금이 나감)
+- npm run sorigil: 준비 체크리스트와 문제 해결 안내를 옆 폴더 소리길에서 다시 가져오기(글은 소리길에서만 고친다)
 - npm run dist: 설치 파일 만들기(dist/, 끝에 깨짐 검사)
 
 ## 릴리스

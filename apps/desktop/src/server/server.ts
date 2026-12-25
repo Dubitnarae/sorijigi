@@ -18,6 +18,7 @@ import {
   type Alert,
   type Api,
   type ChangeResult,
+  type Checks,
   type ClientMessage,
   type Handover,
   type Me,
@@ -31,6 +32,7 @@ import {
   type SupportState,
   type Values,
 } from '../../../../packages/shared/mixer.ts'
+import { CHECK_ITEMS } from '../../../../packages/shared/learn.ts'
 import type { IeumBy, IeumResult, IeumStatus } from '../../../../packages/shared/ieum.ts'
 import { Assistant, type Secret } from '../ai/assistant.ts'
 import type { Db } from '../db/db.ts'
@@ -254,6 +256,7 @@ export async function startServer({
       a.endsWith('/config/name') ? [String(v)] : [],
     ),
     ...access.sessions().map((s) => s.name),
+    ...Object.values(checks()).map((c) => c.who),
   ]
   const forPeer = <T>(me: Me | undefined, v: T): T =>
     me?.support && !support?.names ? mask(v, names()) : v
@@ -623,6 +626,12 @@ export async function startServer({
     },
   })
 
+  const today = () => new Date().toLocaleDateString('sv')
+  /** 오늘 체크한 것. 지난 예배의 체크가 이번에 한 것처럼 보이지 않게 날이 다르면 버린다 */
+  function checks(): Checks {
+    const saved = JSON.parse(db.getSetting('checks') ?? 'null')
+    return saved?.day === today() ? saved.items : {}
+  }
   const shared = (): Shared => ({
     service: engine.service,
     support: !!support?.tunnel,
@@ -633,6 +642,7 @@ export async function startServer({
     limits: settings.limits(),
     ai: assistant.settings(),
     aiKeys: assistant.keys(),
+    checks: checks(),
   })
   const adminOnly = (who: Me) => {
     if (who.role !== 'admin') throw new Error('관리자만 할 수 있습니다.')
@@ -769,6 +779,15 @@ export async function startServer({
       return engine.restore(who, `복원: ${name}`, engine.diff(who, Number(id)))
     },
     precheck: checkNow,
+    check(who, id, on) {
+      if (!CHECK_ITEMS.some((i) => i.id === id)) throw new Error('모르는 항목입니다.')
+      const items = checks()
+      // 둘이 같이 눌러도 먼저 한 사람을 남긴다
+      if (on === true) items[id] ??= { who: who.name, at: Date.now() }
+      else delete items[id]
+      db.setSetting('checks', JSON.stringify({ day: today(), items }))
+      broadcast({ t: 'shared', shared: shared() })
+    },
     saveGains(who) {
       adminOnly(who)
       const gains = gainsIn(engine.current())
@@ -1133,7 +1152,13 @@ export async function startServer({
     broadcast({ t: 'alerts', alerts })
   }, ALERT_MS)
   service.tick()
-  const slotTimer = setInterval(() => service.tick(), SLOT_MS)
+  let day = today()
+  const slotTimer = setInterval(() => {
+    service.tick()
+    if (day === today()) return
+    day = today()
+    broadcast({ t: 'shared', shared: shared() })
+  }, SLOT_MS)
   const watch = setInterval(() => {
     const lost = !client || client.status.phase === 'offline'
     if (lost && performance.now() - offlineSince >= REFIND_MS) void refind()

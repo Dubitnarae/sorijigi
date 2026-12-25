@@ -63,6 +63,7 @@ let store: Store = {
     limits: DEFAULT_LIMITS,
     ai: { fast: null, precise: null, backups: [], monthlyLimit: 0, hideNames: false, note: '' },
     aiKeys: [],
+    checks: {},
   },
   log: [],
   alerts: [],

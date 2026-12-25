@@ -95,6 +95,8 @@ export type ChangeResult =
 export type Finding = { bad: boolean; text: string }
 /** scene 은 마지막으로 부른 씬(읽지 못하면 빈 글), baseAt 은 게인 기준을 저장한 때 */
 export type Precheck = { scene: string; baseAt: number | null; findings: Finding[] }
+/** 체크한 항목 id 마다 누가 언제 했는지 */
+export type Checks = Record<string, { who: string; at: number }>
 export type Snapshot = { id: number; at: number; reason: string }
 /** 프리셋에 담는 범위 */
 export const SCOPES = {
@@ -189,6 +191,8 @@ export type Api = {
   restore: (snapshotId: number) => ChangeResult
   /** 예배 전 점검. 믹서 값을 읽기만 한다 */
   precheck: () => Precheck
+  /** 준비 체크리스트의 항목을 체크하거나 푼다 */
+  check: (id: string, on: boolean) => void
   /** 지금 게인을 예배 전 점검의 기준으로 저장한다 */
   saveGains: () => void
   presets: () => Preset[]
@@ -333,6 +337,8 @@ export type Shared = {
   ai: AiSettings
   /** 키를 넣어 둔 회사 */
   aiKeys: Provider[]
+  /** 오늘 준비 체크리스트에서 체크한 항목. 날이 바뀌면 비운다 */
+  checks: Checks
 }
 
 /** 서버 → 화면 */

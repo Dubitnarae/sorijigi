@@ -21,7 +21,8 @@
     "lint": "oxlint",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "vendor": "node tools/get-cloudflared.mjs"
+    "vendor": "node tools/get-cloudflared.mjs",
+    "sorigil": "node tools/get-sorigil.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.23.0",

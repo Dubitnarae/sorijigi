@@ -1,0 +1,322 @@
+{
+  "checklist": {
+    "id": "sunday-before",
+    "title": "주일예배 준비",
+    "sections": [
+      {
+        "title": "전원 켜기",
+        "items": [
+          {
+            "id": "power-mixer",
+            "text": "X32 전원을 켜고 부팅이 끝날 때까지 기다린다"
+          },
+          {
+            "id": "power-amp",
+            "text": "앰프(파워드 스피커)를 가장 마지막에 켠다",
+            "critical": true,
+            "detail": "앰프를 먼저 켜면 ‘퍽’ 소리가 크게 나고 스피커가 상할 수 있어요"
+          }
+        ]
+      },
+      {
+        "title": "X32 씬",
+        "items": [
+          {
+            "id": "load-scene",
+            "text": "씬 1번(주일예배)을 불러온다",
+            "critical": true,
+            "detail": "화면에 표시되는 현재 씬 이름이 ‘주일예배’인지 확인해요. 씬 저장은 리더만 해요."
+          },
+          {
+            "id": "mute-groups-off",
+            "text": "뮤트 그룹 버튼이 모두 꺼져 있는지 본다"
+          }
+        ]
+      },
+      {
+        "title": "마이크",
+        "items": [
+          {
+            "id": "wl-battery",
+            "text": "무선마이크 배터리를 새것으로 바꾼다",
+            "critical": true
+          },
+          {
+            "id": "line-check",
+            "text": "채널마다 소리를 내 보며 레벨 미터가 움직이는지 본다"
+          }
+        ]
+      }
+    ]
+  },
+  "troubles": [
+    {
+      "id": "howling",
+      "title": "하울링이 나요(삐–, 웅–)",
+      "aliases": [
+        "삐 소리",
+        "피드백",
+        "웅 소리",
+        "하울링"
+      ],
+      "category": "urgent",
+      "start": "lower",
+      "nodes": {
+        "lower": {
+          "do": "지금 바로 하울링이 나는 채널 페이더나 메인 LR 페이더를 살짝 내리세요",
+          "options": [
+            {
+              "label": "내렸어요",
+              "next": "position"
+            }
+          ]
+        },
+        "position": {
+          "do": "마이크가 스피커나 모니터를 향하거나 너무 가까이 있지 않은지 보고, 떨어뜨려 주세요",
+          "options": [
+            {
+              "label": "해결됐어요",
+              "end": "solved"
+            },
+            {
+              "label": "그래도 나요",
+              "next": "monitor"
+            }
+          ]
+        },
+        "monitor": {
+          "do": "모니터 볼륨(그 채널의 모니터 버스 센드나 모니터 버스 페이더)을 조금 내리세요. 단상 하울링의 흔한 원인이에요",
+          "options": [
+            {
+              "label": "해결됐어요",
+              "end": "solved"
+            },
+            {
+              "label": "그래도 나요",
+              "next": "gain"
+            }
+          ]
+        },
+        "gain": {
+          "do": "그 채널 게인이 너무 높지 않은지 보고, 높으면 조금 내리세요",
+          "options": [
+            {
+              "label": "해결됐어요",
+              "end": "solved"
+            },
+            {
+              "label": "그래도 나요",
+              "next": "rta-ask"
+            }
+          ]
+        },
+        "rta-ask": {
+          "ask": "X32 화면에서 RTA를 볼 수 있나요?",
+          "options": [
+            {
+              "label": "볼 수 있어요",
+              "next": "rta"
+            },
+            {
+              "label": "잘 모르겠어요",
+              "next": "by-ear"
+            }
+          ]
+        },
+        "rta": {
+          "do": "RTA에서 계속 튀어 오르는 주파수를 찾고, 그 채널 EQ에서 그 주파수를 좁게(Q를 높게) 2–3dB씩 깎으세요",
+          "options": [
+            {
+              "label": "해결됐어요",
+              "end": "solved"
+            },
+            {
+              "label": "그래도 나요",
+              "end": "call-leader"
+            }
+          ]
+        },
+        "by-ear": {
+          "do": "높은 ‘삐–’는 2–4kHz, 중간 ‘우–’는 500Hz–1kHz, 낮은 ‘웅–’은 200–400Hz 부근부터 찾아 그 채널 EQ에서 2–3dB 깎으세요(대략적인 출발 범위)",
+          "options": [
+            {
+              "label": "해결됐어요",
+              "end": "solved"
+            },
+            {
+              "label": "그래도 나요",
+              "end": "call-leader"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "no-sound",
+      "title": "소리가 안 나요",
+      "aliases": [
+        "무음",
+        "안 들려요",
+        "소리 안 남"
+      ],
+      "category": "urgent",
+      "start": "scope",
+      "nodes": {
+        "scope": {
+          "ask": "어떤 소리가 안 나나요?",
+          "options": [
+            {
+              "label": "전부 안 나요",
+              "next": "all-amp"
+            },
+            {
+              "label": "마이크 하나만 안 나요",
+              "next": "one-meter"
+            }
+          ]
+        },
+        "all-amp": {
+          "do": "앰프(파워드 스피커) 전원 표시등이 켜져 있는지 보세요",
+          "options": [
+            {
+              "label": "해결됐어요",
+              "end": "solved"
+            },
+            {
+              "label": "그래도 안 나요",
+              "next": "all-main"
+            }
+          ]
+        },
+        "all-main": {
+          "do": "메인 LR 페이더가 올라가 있고 MUTE가 꺼져 있는지, 뮤트 그룹 버튼이 꺼져 있는지 보세요",
+          "options": [
+            {
+              "label": "해결됐어요",
+              "end": "solved"
+            },
+            {
+              "label": "그래도 안 나요",
+              "end": "call-leader"
+            }
+          ]
+        },
+        "one-meter": {
+          "ask": "그 채널의 미터가 움직이나요?",
+          "options": [
+            {
+              "label": "움직여요",
+              "next": "one-route"
+            },
+            {
+              "label": "안 움직여요",
+              "next": "one-input"
+            }
+          ]
+        },
+        "one-route": {
+          "do": "레이어 버튼으로 그 채널을 찾아 MUTE와 페이더를 보고, DCA·뮤트 그룹·메인 LR 할당을 확인하세요",
+          "options": [
+            {
+              "label": "해결됐어요",
+              "end": "solved"
+            },
+            {
+              "label": "그래도 안 나요",
+              "end": "call-leader"
+            }
+          ]
+        },
+        "one-input": {
+          "do": "무선이면 송신기·수신기 전원과 배터리를, 유선이면 케이블과 48V(팬텀) 전원을 확인하세요",
+          "options": [
+            {
+              "label": "해결됐어요",
+              "end": "solved"
+            },
+            {
+              "label": "그래도 안 나요",
+              "end": "call-leader"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wireless-drop",
+      "title": "무선마이크가 끊기거나 지직거려요",
+      "aliases": [
+        "끊김",
+        "지직",
+        "잡음",
+        "무선 끊김"
+      ],
+      "category": "urgent",
+      "start": "lower",
+      "nodes": {
+        "lower": {
+          "do": "지직 소리가 크게 나가지 않도록 그 채널 페이더를 살짝 내리세요",
+          "options": [
+            {
+              "label": "내렸어요",
+              "next": "battery"
+            }
+          ]
+        },
+        "battery": {
+          "do": "송신기 배터리 표시를 보고, 약하면 새 배터리로 바꾸세요",
+          "options": [
+            {
+              "label": "해결됐어요",
+              "end": "solved"
+            },
+            {
+              "label": "그래도 끊겨요",
+              "next": "rf"
+            }
+          ]
+        },
+        "rf": {
+          "ask": "수신기의 RF 표시(신호 막대)가 말할 때 줄어들거나 꺼지나요?",
+          "options": [
+            {
+              "label": "줄어들거나 꺼져요",
+              "next": "distance"
+            },
+            {
+              "label": "꽉 차 있어요",
+              "next": "overlap"
+            }
+          ]
+        },
+        "distance": {
+          "do": "송신기와 수신기 사이가 너무 멀거나, 사람·벽·금속에 가려 있지 않은지 보세요. 수신기 안테나를 세우고 무대 쪽으로 보이게 하세요",
+          "options": [
+            {
+              "label": "해결됐어요",
+              "end": "solved"
+            },
+            {
+              "label": "그래도 끊겨요",
+              "next": "overlap"
+            }
+          ]
+        },
+        "overlap": {
+          "do": "다른 무선마이크와 같은 채널(주파수)을 쓰고 있지 않은지 보세요. 바꾸는 방법을 모르면 리더에게 알려 주세요",
+          "options": [
+            {
+              "label": "해결됐어요",
+              "end": "solved"
+            },
+            {
+              "label": "그래도 끊겨요",
+              "end": "call-leader"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "leader": "음향 리더에게 연락하세요"
+}

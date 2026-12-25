@@ -8,6 +8,7 @@ import type {
   RemoteState,
   Report,
   ServerMessage,
+  Shared,
   Values,
 } from '../packages/shared/mixer.ts'
 import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
@@ -44,6 +45,7 @@ async function open(url: string) {
     me: undefined as Me | undefined,
     held: {} as Record<string, string>,
     reports: [] as Report[],
+    shared: undefined as Shared | undefined,
     remote: undefined as RemoteState | undefined,
     closed: 0,
   }
@@ -60,6 +62,7 @@ async function open(url: string) {
     }
     if (m.t === 'me') seen.me = m.me
     if (m.t === 'held') seen.held[m.address] = m.name
+    if (m.t === 'shared') seen.shared = m.shared
     if (m.t === 'reports') seen.reports = m.reports
     if (m.t === 'remote') seen.remote = m.remote
     if (m.t === 'reply') waiting.get(m.id)?.(m)
@@ -169,6 +172,7 @@ test('신고자는 보기와 신고만 할 수 있다', async () => {
     ['setRemote', false],
     ['kick', 1],
     ['closeReport', 1],
+    ['check', 'wl-battery', true],
     ['login', 'x', ADMIN],
     ['constructor'],
   ]
@@ -183,6 +187,27 @@ test('신고자는 보기와 신고만 할 수 있다', async () => {
   await vi.waitFor(() => expect(pc.seen.reports).toEqual([]))
   for (const t of ['chat', 'log', 'reports', 'remote']) expect(r.seen.kinds.has(t), t).toBe(false)
 })
+
+test('어느 기기에서 체크해도 한곳에 모이고, 껐다 켜도 남고, 다음 날에는 비어 있다', async () => {
+  const a = await tablet('앞 태블릿', HELPER)
+  expect((await a.call('check', 'wl-battery', true)).error).toBeUndefined()
+  expect((await pc.call('check', 'power-amp', true)).error).toBeUndefined()
+  await pc.call('check', 'wl-battery', true)
+  const both = { 'wl-battery': { who: '앞 태블릿' }, 'power-amp': { who: '방송실 PC' } }
+  for (const who of [a, pc])
+    await vi.waitFor(() => expect(who.seen.shared!.checks).toMatchObject(both))
+  expect((await a.call('check', 'constructor', true)).error).toContain('모르는 항목')
+
+  server.close()
+  await boot()
+  expect(pc.seen.shared!.checks).toMatchObject(both)
+  await pc.call('check', 'power-amp', false)
+  await vi.waitFor(() => expect(Object.keys(pc.seen.shared!.checks)).toEqual(['wl-battery']))
+
+  // 켜 둔 채 날이 바뀌면 아무것도 누르지 않아도 비워진다
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 86_400_000 })
+  await vi.waitFor(() => expect(pc.seen.shared!.checks).toEqual({}), { timeout: 7000 })
+}, 15_000)
 
 test('PIN 없이는 아무것도 볼 수 없고, 5번 틀리면 잠긴다', async () => {
   const x = await open(server.remoteURL()!)

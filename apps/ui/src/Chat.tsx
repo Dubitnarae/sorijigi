@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { GUIDES, lessons, WIRELESS } from '../../../packages/shared/learn.ts'
+import { GUIDES, lessons, TROUBLES } from '../../../packages/shared/learn.ts'
 import {
   isFree,
   type ChatItem,
   type Proposal,
   type ProposalOption,
 } from '../../../packages/shared/mixer.ts'
+import { Guide } from './Guide.tsx'
 import { Change } from './History.tsx'
 import { Quick } from './Report.tsx'
 import { SupportSay } from './Support.tsx'
@@ -108,8 +109,15 @@ function Option({ id, n, o, proposal, learn }: OptionProps) {
   )
 }
 
-type ItemProps = { i: ChatItem; last: boolean; precise: boolean; ai: boolean; learn: boolean }
-function Item({ i, last, precise, ai, learn }: ItemProps) {
+type ItemProps = {
+  i: ChatItem
+  last: boolean
+  precise: boolean
+  ai: boolean
+  learn: boolean
+  onGuide: (id: string) => void
+}
+function Item({ i, last, precise, ai, learn, onGuide }: ItemProps) {
   const p = i.proposal
   const support = useStore((s) => s.me?.support)
   const { rule } = i
@@ -171,11 +179,9 @@ function Item({ i, last, precise, ai, learn }: ItemProps) {
         </>
       )}
       {rule && !rule.targets && GUIDES[rule.quick.symptom] && (
-        <p>
-          <a href={GUIDES[rule.quick.symptom]} target="_blank" rel="noreferrer">
-            직접 확인할 것 차례로 보기(소리길)
-          </a>
-        </p>
+        <button onClick={() => onGuide(GUIDES[rule.quick.symptom]!)}>
+          직접 확인할 것 차례로 보기
+        </button>
       )}
       {rule && !rule.targets && ai && last && (
         <button onClick={() => tryCall(api.ask(rule.say, precise))}>AI에게 물어보기</button>
@@ -189,6 +195,9 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
   const ai = useStore((s) => s.shared.ai)
   const [text, setText] = useState('')
   const [careful, setCareful] = useState(false)
+  /** 펼친 문제 해결 안내. n 은 같은 안내를 다시 열어도 처음부터 하게 한다 */
+  const [guide, setGuide] = useState<{ id: string; n: number }>()
+  const openGuide = (id: string) => setGuide((g) => ({ id, n: (g?.n ?? 0) + 1 }))
   const [learn, setLearn] = useState(() => localStorage.getItem('learn') === 'on')
   const service = useStore((s) => s.shared.service)
   // 한 칸만 정해 두었으면 그 칸을 쓴다. 예배 중에는 빠른 쪽이 먼저
@@ -245,6 +254,7 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
             precise={precise}
             ai={ready && !support}
             learn={learn}
+            onGuide={openGuide}
           />
         ))}
         {busy && (
@@ -255,13 +265,19 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
         )}
         <li ref={end} />
       </ul>
+      {guide && <Guide key={guide.n} id={guide.id} onClose={() => setGuide(undefined)} />}
       {/* AI 가 답하는 중이거나 실패해도 바로 쓸 수 있게 늘 둔다 */}
       <details open={!ready || !items.length || items.at(-1)?.role === 'note'}>
         <summary>빠른 버튼(AI 없이 진단)</summary>
         <Quick onPick={(q) => void tryCall(api.diagnose(q))} />
-        <a href={WIRELESS} target="_blank" rel="noreferrer">
-          무선마이크가 끊기거나 지직거려요(소리길)
-        </a>
+        <p className="dim">직접 확인하며 차례로 풀기</p>
+        <div className="guides">
+          {TROUBLES.map((t) => (
+            <button key={t.id} onClick={() => openGuide(t.id)}>
+              {t.title}
+            </button>
+          ))}
+        </div>
       </details>
       {support ? (
         <SupportSay />
