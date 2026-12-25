@@ -34,7 +34,7 @@ export function mask<T>(value: T, names: string[]): T {
     const held = 't' in v && v.t === 'held'
     return Object.fromEntries(
       Object.entries(v).map(([k, x]) => {
-        if (k.endsWith('/config/name') || k === 'note') return [k, '']
+        if (k.endsWith('/config/name') || k === 'note' || k === 'next') return [k, '']
         if (strip && ['name', 'place', 'memo'].includes(k)) return [k, '']
         const person = k === 'who' || k === 'by' || (held && k === 'name')
         if (person && typeof x === 'string') return [k, x && x !== SUPPORT_NAME ? '교회' : x]

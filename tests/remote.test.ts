@@ -173,6 +173,7 @@ test('신고자는 보기와 신고만 할 수 있다', async () => {
     ['kick', 1],
     ['closeReport', 1],
     ['check', 'wl-battery', true],
+    ['saveNote', 'next', 'x'],
     ['login', 'x', ADMIN],
     ['constructor'],
   ]
@@ -197,16 +198,24 @@ test('어느 기기에서 체크해도 한곳에 모이고, 껐다 켜도 남고
   for (const who of [a, pc])
     await vi.waitFor(() => expect(who.seen.shared!.checks).toMatchObject(both))
   expect((await a.call('check', 'constructor', true)).error).toContain('모르는 항목')
+  // 적은 글은 체크를 건드리지 않고, 두 칸이 서로를 지우지 않는다
+  await a.call('saveNote', 'note', ' 무선 2번이 끊김 ')
+  await pc.call('saveNote', 'next', '가'.repeat(600))
+  const notes = { note: '무선 2번이 끊김', next: '가'.repeat(500) }
+  for (const who of [a, pc]) await vi.waitFor(() => expect(who.seen.shared!.notes).toEqual(notes))
+  expect((await a.call('saveNote', 'items', 'x')).error).toContain('모르는 항목')
 
   server.close()
   await boot()
   expect(pc.seen.shared!.checks).toMatchObject(both)
+  expect(pc.seen.shared!.notes).toEqual(notes)
   await pc.call('check', 'power-amp', false)
   await vi.waitFor(() => expect(Object.keys(pc.seen.shared!.checks)).toEqual(['wl-battery']))
 
   // 켜 둔 채 날이 바뀌면 아무것도 누르지 않아도 비워진다
   vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 86_400_000 })
   await vi.waitFor(() => expect(pc.seen.shared!.checks).toEqual({}), { timeout: 7000 })
+  expect(pc.seen.shared!.notes).toEqual({ note: '', next: '' })
 }, 15_000)
 
 test('PIN 없이는 아무것도 볼 수 없고, 5번 틀리면 잠긴다', async () => {

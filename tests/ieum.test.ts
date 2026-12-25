@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { IeumStatus } from '../packages/shared/ieum.ts'
+import { CHECK_ITEMS, CHECKLIST } from '../packages/shared/learn.ts'
 import { startApp } from '../apps/desktop/src/app.ts'
 import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
 import { startSim, type Sim } from '../tools/x32-sim/sim.ts'
@@ -156,4 +157,38 @@ test('점검은 걸린 것을 글로, 기록은 바꾼 것이 있을 때만 이�
   expect(row.text).toContain('바꾼 횟수 1번')
   // 가상 믹서의 1번 채널 이름
   expect(row.text).not.toContain('설교:')
+})
+
+test('그날의 체크와 적은 글은 방송 전에 했어도 변경 요약 앞에 한 줄로 준다', async () => {
+  await ready()
+  const save = (day: string, more: object = {}) =>
+    db.setSetting('checks', JSON.stringify({ day, items: {}, ...more }))
+  const from = Date.parse('2026-12-31T23:00')
+  const to = Date.parse('2027-01-01T00:30')
+  const texts = async (path = `journal?from=${from}&to=${to}`) =>
+    ((await (await ask(path)).json()) as { text: string }[]).map((f) => f.text)
+  const items = { 'wl-battery': { who: '봉사자A', at: 1 }, 'power-amp': { who: '봉사자A', at: 1 } }
+  const line = `${CHECKLIST.title} 2/${CHECK_ITEMS.length}`
+  // 앞 버전이 저장한 것에는 적은 글이 없다
+  save('2026-12-31', { items })
+  expect(await texts()).toEqual([line])
+  save('2027-01-01', { items, note: '무선\n「2번」 끊김', next: '건전지 2개' })
+  const all = `${line} · 특이사항 「무선 '2번' 끊김」 · 다음 사람에게 「건전지 2개」`
+  expect(await texts()).toEqual([all])
+  db.sql
+    .prepare(
+      "INSERT INTO change_log (at, who, source, reason, items, result) VALUES (?, 'x', 'manual', '', '[]', 'ok')",
+    )
+    .run(from + 1)
+  const both = await texts()
+  expect(both).toHaveLength(1)
+  expect(both[0].startsWith(`${all}\n`)).toBe(true)
+  expect(both[0]).toContain('바꾼 횟수 1번')
+  // 하나도 체크하지 않았으면 적은 글만
+  save('2027-01-01', { next: '건전지 2개' })
+  expect((await texts())[0].startsWith('다음 사람에게 「건전지 2개」\n')).toBe(true)
+  for (const day of ['2026-12-30', '2027-01-02']) {
+    save(day, { items, note: '다른 날' })
+    expect((await texts())[0]).not.toContain('다른 날')
+  }
 })

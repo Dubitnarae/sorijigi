@@ -64,6 +64,7 @@ let store: Store = {
     ai: { fast: null, precise: null, backups: [], monthlyLimit: 0, hideNames: false, note: '' },
     aiKeys: [],
     checks: {},
+    notes: { note: '', next: '' },
   },
   log: [],
   alerts: [],

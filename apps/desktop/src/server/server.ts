@@ -9,6 +9,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import {
   headampUsers,
   HOLD_MS,
+  NOTE_MAX,
   PC_NAME,
   quickText,
   SCENES,
@@ -24,6 +25,7 @@ import {
   type Me,
   type MeterFrame,
   type MixerStatus,
+  type Notes,
   type Precheck,
   type RemoteState,
   type Report,
@@ -32,7 +34,7 @@ import {
   type SupportState,
   type Values,
 } from '../../../../packages/shared/mixer.ts'
-import { CHECK_ITEMS } from '../../../../packages/shared/learn.ts'
+import { CHECK_ITEMS, CHECKLIST } from '../../../../packages/shared/learn.ts'
 import type { IeumBy, IeumResult, IeumStatus } from '../../../../packages/shared/ieum.ts'
 import { Assistant, type Secret } from '../ai/assistant.ts'
 import type { Db } from '../db/db.ts'
@@ -256,7 +258,7 @@ export async function startServer({
       a.endsWith('/config/name') ? [String(v)] : [],
     ),
     ...access.sessions().map((s) => s.name),
-    ...Object.values(checks()).map((c) => c.who),
+    ...Object.values(prep().items).map((c) => c.who),
   ]
   const forPeer = <T>(me: Me | undefined, v: T): T =>
     me?.support && !support?.names ? mask(v, names()) : v
@@ -626,24 +628,35 @@ export async function startServer({
     },
   })
 
-  const today = () => new Date().toLocaleDateString('sv')
-  /** 오늘 체크한 것. 지난 예배의 체크가 이번에 한 것처럼 보이지 않게 날이 다르면 버린다 */
-  function checks(): Checks {
+  const dayOf = (at: number) => new Date(at).toLocaleDateString('sv')
+  const today = () => dayOf(Date.now())
+  /** 체크한 것과 적은 글. 지난 예배의 것이 이번에 한 것처럼 보이지 않게 그 기간의 날이 아니면 버린다 */
+  function prep(from = Date.now(), to = from): { items: Checks } & Notes {
     const saved = JSON.parse(db.getSetting('checks') ?? 'null')
-    return saved?.day === today() ? saved.items : {}
+    const fits = saved && dayOf(from) <= saved.day && saved.day <= dayOf(to)
+    const { items = {}, note = '', next = '' } = fits ? saved : {}
+    return { items, note, next }
   }
-  const shared = (): Shared => ({
-    service: engine.service,
-    support: !!support?.tunnel,
-    viewOnly: engine.viewOnly,
-    demo: demo?.scene ?? null,
-    slots: settings.slots(),
-    strips: settings.strips(),
-    limits: settings.limits(),
-    ai: assistant.settings(),
-    aiKeys: assistant.keys(),
-    checks: checks(),
-  })
+  function savePrep(change: Partial<{ items: Checks } & Notes>) {
+    db.setSetting('checks', JSON.stringify({ day: today(), ...prep(), ...change }))
+    broadcast({ t: 'shared', shared: shared() })
+  }
+  const shared = (): Shared => {
+    const { items, ...notes } = prep()
+    return {
+      service: engine.service,
+      support: !!support?.tunnel,
+      viewOnly: engine.viewOnly,
+      demo: demo?.scene ?? null,
+      slots: settings.slots(),
+      strips: settings.strips(),
+      limits: settings.limits(),
+      ai: assistant.settings(),
+      aiKeys: assistant.keys(),
+      checks: items,
+      notes,
+    }
+  }
   const adminOnly = (who: Me) => {
     if (who.role !== 'admin') throw new Error('관리자만 할 수 있습니다.')
   }
@@ -747,11 +760,24 @@ export async function startServer({
     service.set(on)
     return { ok: true, text: `예배 모드를 ${on ? '켰습니다' : '껐습니다'}.` }
   }
-  /** 그동안 바꾼 것. 사람이 적은 이름은 빼고, 바꾼 것이 없으면 비운다 */
-  const ieumJournal = (from: number, to: number) =>
-    !demo && engine.between(from, to).length
-      ? [{ at: to, text: facts(from, to, true), ok: true }]
-      : []
+  /** 그날의 체크와 적은 글, 그동안 바꾼 것. 채널과 사람의 이름은 빼고, 남긴 것이 없으면 비운다.
+   *  이음길 v0.9.0 까지는 마지막 하나만 요약에 넣으므로 하나로 묶는다 */
+  function ieumJournal(from: number, to: number) {
+    if (demo) return []
+    // 체크는 방송 전에 하고 글은 방송 뒤에 적기도 해서, 시각이 아니라 날로 고른다
+    const { items, note, next } = prep(from, to)
+    const done = CHECK_ITEMS.filter((i) => items[i.id]).length
+    // 이음길은 「」 안의 글을 원격 지원에서 가린다
+    const said = (text: string) => `「${text.replace(/\s+/g, ' ').replace(/[「」]/g, "'")}」`
+    const ready = [
+      done && `${CHECKLIST.title} ${done}/${CHECK_ITEMS.length}`,
+      note && `특이사항 ${said(note)}`,
+      next && `다음 사람에게 ${said(next)}`,
+    ].filter(Boolean)
+    const changed = engine.between(from, to).length > 0 && facts(from, to, true)
+    const text = [ready.join(' · '), changed].filter(Boolean).join('\n')
+    return text ? [{ at: to, text, ok: true }] : []
+  }
 
   /** 화면이 부를 수 있는 기능. 인자는 밖에서 온 값이므로 그대로 믿지 않는다 */
   const api: {
@@ -781,12 +807,15 @@ export async function startServer({
     precheck: checkNow,
     check(who, id, on) {
       if (!CHECK_ITEMS.some((i) => i.id === id)) throw new Error('모르는 항목입니다.')
-      const items = checks()
+      const { items } = prep()
       // 둘이 같이 눌러도 먼저 한 사람을 남긴다
       if (on === true) items[id] ??= { who: who.name, at: Date.now() }
       else delete items[id]
-      db.setSetting('checks', JSON.stringify({ day: today(), items }))
-      broadcast({ t: 'shared', shared: shared() })
+      savePrep({ items })
+    },
+    saveNote(_who, kind, text) {
+      if (kind !== 'note' && kind !== 'next') throw new Error('모르는 항목입니다.')
+      savePrep({ [kind]: String(text).trim().slice(0, NOTE_MAX) })
     },
     saveGains(who) {
       adminOnly(who)

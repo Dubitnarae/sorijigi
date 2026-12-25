@@ -177,7 +177,9 @@ test('제안은 카드로만 뜨고, 교회에서 적용을 눌러야 믹서가 
 test('이름은 고른 때에만 나간다', async () => {
   // 접속을 끝내고 나간 사람이 체크리스트에 남긴 이름
   const items = { 'power-amp': { who: '박봉사자', at: 1 } }
-  db.setSetting('checks', JSON.stringify({ day: new Date().toLocaleDateString('sv'), items }))
+  const notes = { note: '최봉사자가 늦음', next: '정봉사자에게 열쇠' }
+  const day = new Date().toLocaleDateString('sv')
+  db.setSetting('checks', JSON.stringify({ day, items, ...notes }))
   const hidden = await begin()
   const dev = await open(hidden.url)
   await dev.call('resume', hidden.key)
@@ -191,7 +193,7 @@ test('이름은 고른 때에만 나간다', async () => {
   for (const text of [dev.seen.raw, JSON.stringify(report.body), JSON.stringify(found.body)])
     expect(text).not.toContain(NAME)
   expect(dev.seen.raw).toContain('power-amp')
-  expect(dev.seen.raw).not.toContain('박봉사자')
+  for (const name of ['박봉사자', '최봉사자', '정봉사자']) expect(dev.seen.raw).not.toContain(name)
   await pc.call('stopSupport')
   const shown = await begin(true)
   expect(shown.key).not.toBe(hidden.key)

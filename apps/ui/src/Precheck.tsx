@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { CHECK_ITEMS, CHECKLIST } from '../../../packages/shared/learn.ts'
-import type { Precheck as Result } from '../../../packages/shared/mixer.ts'
+import { NOTE_MAX, type Notes, type Precheck as Result } from '../../../packages/shared/mixer.ts'
 import { api, ask, toast, tryCall, useStore } from './store.ts'
 
 const when = (at: number) =>
@@ -129,6 +129,57 @@ export function Checklist() {
           })}
         </fieldset>
       ))}
+      <Note kind="note" label="특이사항" example="예: 무선 2번이 가끔 끊겼습니다." />
+      <Note kind="next" label="다음 사람에게" example="예: 건전지가 두 개 남았습니다." />
+      <p className="dim">
+        이음길을 함께 쓰면 체크 결과와 적은 글이 예배 요약에 들어갑니다. 적은 글도 날이 바뀌면
+        비워집니다.
+      </p>
     </section>
+  )
+}
+
+/** 저장하지 않은 글. 다른 탭을 보고 와도 남는다 */
+const drafts: Partial<Notes> = {}
+
+// shortcut: 두 기기에서 같은 칸을 함께 고치면 나중에 저장한 글만 남음. 그런 일이 생기면 고치기 전 글을 함께 보내 견준다
+function Note({ kind, label, example }: { kind: keyof Notes; label: string; example: string }) {
+  const saved = useStore((s) => s.shared.notes[kind])
+  const support = useStore((s) => s.me?.support)
+  const online = useStore((s) => s.online)
+  const [draft, show] = useState(drafts[kind])
+  const setDraft = (text?: string) => {
+    drafts[kind] = text
+    show(text)
+  }
+  const save = async () => {
+    const text = drafts[kind]
+    if (text === undefined) return
+    if (text.trim() !== saved) {
+      if ((await tryCall(api.saveNote(kind, text).then(() => true))) !== true) return
+      toast('저장했습니다.')
+    }
+    // 저장하는 사이에 더 적었으면 그대로 둔다
+    if (drafts[kind] === text) setDraft()
+  }
+  return (
+    <div className="church-note">
+      <label htmlFor={`note-${kind}`}>{label}</label>
+      <textarea
+        id={`note-${kind}`}
+        rows={2}
+        maxLength={NOTE_MAX}
+        placeholder={example}
+        value={draft ?? saved}
+        disabled={support}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={save}
+      />
+      {draft !== undefined && (
+        <button className="primary" disabled={!online} onClick={save}>
+          {label} 저장
+        </button>
+      )}
+    </div>
   )
 }

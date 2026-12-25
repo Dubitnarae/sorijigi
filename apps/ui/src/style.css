@@ -1212,6 +1212,10 @@ input.vertical {
   margin-bottom: 12px;
 }
 
+.church-note textarea {
+  padding-block: 8px;
+}
+
 .guide,
 .guides {
   display: grid;

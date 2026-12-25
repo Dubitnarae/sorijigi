@@ -97,6 +97,9 @@ export type Finding = { bad: boolean; text: string }
 export type Precheck = { scene: string; baseAt: number | null; findings: Finding[] }
 /** 체크한 항목 id 마다 누가 언제 했는지 */
 export type Checks = Record<string, { who: string; at: number }>
+/** 체크리스트 아래에 적는 글. note 는 특이사항, next 는 다음 사람에게 */
+export type Notes = { note: string; next: string }
+export const NOTE_MAX = 500
 export type Snapshot = { id: number; at: number; reason: string }
 /** 프리셋에 담는 범위 */
 export const SCOPES = {
@@ -193,6 +196,8 @@ export type Api = {
   precheck: () => Precheck
   /** 준비 체크리스트의 항목을 체크하거나 푼다 */
   check: (id: string, on: boolean) => void
+  /** 특이사항이나 「다음 사람에게」를 고쳐 적는다. 빈 글이면 지운다 */
+  saveNote: (kind: keyof Notes, text: string) => void
   /** 지금 게인을 예배 전 점검의 기준으로 저장한다 */
   saveGains: () => void
   presets: () => Preset[]
@@ -339,6 +344,8 @@ export type Shared = {
   aiKeys: Provider[]
   /** 오늘 준비 체크리스트에서 체크한 항목. 날이 바뀌면 비운다 */
   checks: Checks
+  /** 오늘 적은 특이사항과 「다음 사람에게」. 체크와 함께 비운다 */
+  notes: Notes
 }
 
 /** 서버 → 화면 */
