@@ -1,4 +1,4 @@
-// npm run eval -- claude 모델이름 [보낸글요금 받은글요금]
+// npm run eval -- claude 모델이름 [보낸글요금 받은글요금 [문장번호,…]]
 // 키는 환경 변수 SORIJIGI_AI_KEY 로 받는다. 가상 믹서에서만 돌고, 실제 요금이 나간다.
 import { Assistant } from '../../apps/desktop/src/ai/assistant.ts'
 import { openDb } from '../../apps/desktop/src/db/db.ts'
@@ -14,7 +14,8 @@ import {
 import { startSim } from '../x32-sim/sim.ts'
 import { CASES, CHURCH, type Want } from './cases.ts'
 
-const [provider, model, priceIn = '15', priceOut = '75'] = process.argv.slice(2)
+const [provider, model, priceIn = '15', priceOut = '75', only] = process.argv.slice(2)
+const asked = only ? only.split(',').map((n) => CASES[Number(n) - 1]) : CASES
 const key = process.env.SORIJIGI_AI_KEY
 if (!provider || !model || !key) {
   console.log('쓰는 법: 환경 변수 SORIJIGI_AI_KEY 에 키를 넣고')
@@ -55,8 +56,8 @@ let right = 0
 let retries = 0
 let cost = 0
 const times: number[] = []
-for (let n = 0; n < CASES.length; n++) {
-  const c = CASES[n]
+for (let n = 0; n < asked.length; n++) {
+  const c = asked[n]
   const sim = await startSim(0)
   sim.scene = c.scene ?? 'normal'
   for (const [address, value] of Object.entries(c.set ?? {})) sim.set(address, value)
@@ -116,7 +117,7 @@ for (let n = 0; n < CASES.length; n++) {
     sim.close()
     db.close()
     if (!limited || ++retries > 3) {
-      console.log(`${n + 1}번에서 멈춤(채점 안 함): ${item.text}`)
+      console.log(`${CASES.indexOf(c) + 1}번에서 멈춤(채점 안 함): ${item.text}`)
       process.exit(1)
     }
     console.log(`  사용 한도에 걸렸거나 서버가 바빠 ${LIMIT_WAIT_MS / 1000}초 기다립니다…`)
@@ -132,7 +133,9 @@ for (let n = 0; n < CASES.length; n++) {
     o.items.map((i) => `${i.address} ${i.from} → ${i.to}`).join(', '),
   )
   const answer = moves?.join(' | ') ?? `${item.text} ${item.choices?.join(' / ') ?? ''}`
-  console.log(`${ok ? '○' : '✕'} ${n + 1}. ${c.say} (${seconds.toFixed(1)}초)\n    ${answer}`)
+  console.log(
+    `${ok ? '○' : '✕'} ${CASES.indexOf(c) + 1}. ${c.say} (${seconds.toFixed(1)}초)\n    ${answer}`,
+  )
   if (sim.writes.length) throw new Error('승인 없이 믹서에 썼습니다!')
   assistant.close()
   client.close()
@@ -140,7 +143,7 @@ for (let n = 0; n < CASES.length; n++) {
   db.close()
 }
 const sorted = times.toSorted((a, b) => a - b)
-const pass = Math.ceil(CASES.length * 0.8)
+const pass = Math.ceil(asked.length * 0.8)
 console.log(`
-${provider} ${model}: ${CASES.length}개 중 ${right}개 맞음(합격선 ${pass}개)
+${provider} ${model}: ${asked.length}개 중 ${right}개 맞음(합격선 ${pass}개)
 가운데 시간 ${sorted[sorted.length >> 1].toFixed(1)}초, 가장 오래 ${sorted.at(-1)!.toFixed(1)}초, 요금 약 $${cost.toFixed(3)}`)

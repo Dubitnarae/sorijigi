@@ -35,7 +35,11 @@ export const CASES: Case[] = [
   {
     say: '인도자 목소리가 너무 작아요',
     scene: 'buried',
-    want: [up(/^\/ch\/03\/mix\/fader|^\/dca\/6\/fader/), down(BAND)],
+    // 이 장면은 들어오는 소리부터 작아 입력 게인을 올리는 것도 맞다
+    want: [
+      up(/^\/ch\/03\/(mix\/fader|preamp\/trim)|^\/dca\/6\/fader|^\/headamp\/002\/gain/),
+      down(BAND),
+    ],
   },
   { say: '보컬 2번이 좀 작아요', want: [up(ch('05', 'mix/fader'))] },
   { say: '보컬 1번 소리가 너무 커요', want: [down(ch('04', 'mix/fader'))] },
