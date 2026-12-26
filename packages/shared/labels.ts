@@ -14,6 +14,10 @@ export function stripName(values: Values, strip: string): string {
   return `${what} ${Number(n)}${name ? ` ${name}` : ''}`
 }
 
+/** 이름이 많으면 앞의 몇 개만 */
+export const some = (texts: string[], most = 6) =>
+  texts.slice(0, most).join(', ') + (texts.length > most ? ` 외 ${texts.length - most}개` : '')
+
 const FIXED: Record<string, string> = {
   'mix/fader': '페이더',
   fader: '페이더',

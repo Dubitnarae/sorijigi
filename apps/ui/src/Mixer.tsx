@@ -1,6 +1,13 @@
 import { useState } from 'react'
 import { hzText } from '../../../packages/shared/labels.ts'
-import { guessKind, headamp, headampOf, mutedBy, two } from '../../../packages/shared/mixer.ts'
+import {
+  guessKind,
+  headamp,
+  headampOf,
+  membersOf,
+  mutedBy,
+  two,
+} from '../../../packages/shared/mixer.ts'
 import { EQ_STARTS, eqStart } from '../../../packages/shared/soundcheck.ts'
 import { Meter, SCALES, Slider, Toggle, ValueText } from './controls.tsx'
 import { responseDb, type Band } from './eq.ts'
@@ -91,6 +98,11 @@ function Strip(p: {
   const why = useStore((s) =>
     id.startsWith('ch') ? mutedBy(s.values, Number(id.slice(3))).join(', ') : '',
   )
+  /** 채널이 아니라 묶음이 껐으면 어느 묶음인지 */
+  const by = why
+    .split(', ')
+    .filter((w) => w && w !== '채널 뮤트')
+    .map((w) => w.replace(' 뮤트', ''))
   const mix = id.startsWith('dca') ? `/${id}` : `/${id}/mix`
   const fader = bus ? `${mix}/${bus}/level` : `${mix}/fader`
   const kind = id.split('/')[0]
@@ -137,12 +149,12 @@ function Strip(p: {
       <ValueText address={fader} />
       <small className="note" title={why}>
         {guarded && '🔒'}
-        {why && why !== '채널 뮤트' && '묶음에서 꺼짐'}
+        {by.length > 0 && `${by[0]}${by.length > 1 ? ` 외 ${by.length - 1}` : ''}에서 꺼짐`}
       </small>
       {bus ? (
         <Toggle address={`${mix}/${bus}/on`} on="보냄" off="안 보냄" bad={false} />
       ) : (
-        <Toggle address={`${mix}/on`} on="소리 남" off="뮤트" bad={false} />
+        <Toggle address={`${mix}/on`} on="소리 남" off="뮤트" bad={false} mute={!!why} />
       )}
     </section>
   )
@@ -406,12 +418,32 @@ function Detail({ id }: { id: string }) {
   )
 }
 
+/** 누르면 누구 소리가 꺼지는지. 좁은 줄이라 한 사람 이름과 나머지 수만 적는다 */
+function MuteGroup({ g }: { g: number }) {
+  const who = useStore((s) => {
+    const list = membersOf(s.values, 'mute', g)
+    const name = s.shared.strips.find((x) => x.id === list[0])?.name
+    return list.length
+      ? `${name || s.values[`/${list[0]}/config/name`] || `채널 ${Number(list[0].slice(3))}`}\n${list.length - 1}`
+      : ''
+  })
+  const [first, more] = who.split('\n')
+  return (
+    <Toggle address={`/config/mute/${g}`} on={`${g} 뮤트`} off={`${g}`} bad>
+      <small className="who">
+        <span>{first || '없음'}</span>
+        {Number(more) > 0 && ` 외 ${more}`}
+      </small>
+    </Toggle>
+  )
+}
+
 export function MuteGroups() {
   return (
     <section className="mutegroups">
       <span>뮤트 그룹</span>
       {[1, 2, 3, 4, 5, 6].map((g) => (
-        <Toggle key={g} address={`/config/mute/${g}`} on={`${g} 뮤트`} off={`${g}`} bad />
+        <MuteGroup key={g} g={g} />
       ))}
     </section>
   )

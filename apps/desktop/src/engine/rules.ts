@@ -63,6 +63,9 @@ export type Verdict = { need: 'no' | 'confirm'; text: string } | undefined
 const no = (text: string): Verdict => ({ need: 'no', text })
 const confirm = (text: string): Verdict => ({ need: 'confirm', text })
 
+/** 빠른 버튼의 답에서는 AI 라는 말을 빼려고 이 글을 알아본다 */
+export const GUARDED = '보호 표시된 채널이라 AI 제안으로 바꿀 수 없습니다.'
+
 /** 되돌리기·복원도 지켜야 하는 잠금 */
 function locked(kind: Kind | undefined, c: Check): Verdict {
   if (!kind) return no('이 프로그램에서는 바꿀 수 없는 항목입니다.')
@@ -76,7 +79,7 @@ function locked(kind: Kind | undefined, c: Check): Verdict {
   if (kind === 'pan' && c.source === 'proposal')
     return no('좌우 위치(팬)는 AI 제안으로 바꿀 수 없습니다.')
   if (c.isProtected) {
-    if (c.source === 'proposal') return no('보호 표시된 채널이라 AI 제안으로 바꿀 수 없습니다.')
+    if (c.source === 'proposal') return no(GUARDED)
     if (c.role !== 'admin') return no('보호 표시된 채널이라 관리자만 바꿀 수 있습니다.')
   }
 }
@@ -168,8 +171,13 @@ function limit(c: Check, name: keyof Limits): Verdict {
   // 방금 있던 자리로 돌아가는 것은 한도로 세지 않는다
   const up = to - Math.max(now, before)
   const down = Math.min(now, before) - to
-  if (Math.max(up, down) > once + slack) return no(`한 번에 ${once} dB까지만 바꿀 수 있습니다.`)
+  const other =
+    c.source === 'manual'
+      ? ' 급하면 믹서 본체에서 조절하거나, 이 프로그램에서 바꾼 것이면 기록 탭에서 되돌려 주세요.'
+      : ''
+  if (Math.max(up, down) > once + slack)
+    return no(`한 번에 ${once} dB까지만 바꿀 수 있습니다.${other}`)
   const moved = freeDown ? to - before : Math.abs(to - before)
   if (moved > total + slack)
-    return no(`30초 동안 ${total} dB까지만 바꿀 수 있습니다. 잠시 뒤에 다시 해 주세요.`)
+    return no(`30초 동안 ${total} dB까지만 바꿀 수 있습니다. 잠시 뒤에 다시 해 주세요.${other}`)
 }

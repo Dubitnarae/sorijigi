@@ -362,8 +362,10 @@ export class Assistant {
     const c = this.#context(who, this.#settings.hideNames)
     const picked = String(target)
       .split(' ')
-      .filter((id) => /^(ch|bus)\/\d\d$/.test(id))
-    const names = picked.map((id) => stripName(c.values, id)).join(' → ')
+      .filter((id) => /^((ch|bus)\/\d\d|all|unsure)$/.test(id))
+    const names = picked
+      .map((id) => ({ all: '전체', unsure: '잘 모르겠어요' })[id] ?? stripName(c.values, id))
+      .join(' → ')
     const say = `${quickText(quick)}${names && `: ${names}`}`
     const { text, options, targets } = await diagnose(
       c,

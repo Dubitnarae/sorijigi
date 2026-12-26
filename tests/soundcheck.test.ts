@@ -19,6 +19,7 @@ beforeEach(async () => {
     db,
     client: () => client,
     limits: () => DEFAULT_LIMITS,
+    named: (v) => v,
     isProtected: () => false,
     isClipping: () => false,
     isHot: () => false,

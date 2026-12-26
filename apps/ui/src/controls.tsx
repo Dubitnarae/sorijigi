@@ -169,18 +169,22 @@ export function Toggle(p: {
   off: string
   bad?: boolean
   disabled?: boolean
+  /** 켜져 있어도 소리가 안 나는 채널이면 초록으로 칠하지 않는다 */
+  mute?: boolean
+  children?: React.ReactNode
 }) {
   const v = useValue(p.address) as boolean | undefined
   const name = useStore((s) => label(s.values, p.address))
   const locked = useStore((s) => s.me?.role === 'reporter')
   return (
     <button
-      className={`toggle ${v === p.bad ? 'bad' : v ? 'on' : ''}`}
+      className={`toggle ${v === p.bad ? 'bad' : v && !p.mute ? 'on' : ''}`}
       disabled={p.disabled || locked || v === undefined}
       aria-label={`${name}: ${v ? p.on : p.off}`}
       onClick={() => change([{ address: p.address, value: !v }])}
     >
       {v ? p.on : p.off}
+      {p.children}
     </button>
   )
 }

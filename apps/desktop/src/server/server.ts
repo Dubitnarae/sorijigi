@@ -192,6 +192,7 @@ export async function startServer({
     db,
     client: () => client,
     limits: settings.limits,
+    named: (values) => naming(values, settings.strips(), false),
     isProtected: (address) => settings.isProtected(address, client?.values),
     isClipping: (address) => channelsOf(address).some((c) => analysis.clipping(`ch/${c}`)),
     isHot: () => [1, 2].some((n) => (analysis.summary(`main/${n}`)?.peak ?? -128) >= HOT_DB),

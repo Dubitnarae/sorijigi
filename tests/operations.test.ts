@@ -153,6 +153,7 @@ test('잘 안 들려요: 채널을 되묻고, 꺼짐·내려감·무신호를 �
   sim.set('/config/mute/2', true)
   await play('dead')
   const off = await press('quiet', '뒤', 'ch/04')
+  expect(off.proposal!.options[0].effect).toContain('뮤트를 풀면')
   expect(options(off)[0]).toEqual([
     ['/ch/04/mix/on', true],
     ['/dca/3/on', true],
@@ -287,12 +288,104 @@ test('방송: 스테레오로 짝지은 버스는 한 카드로 같이 움직이
   ])
 })
 
+test('무대 하울링: 누구 모니터인지 묻고 페이더 대신 보내는 양을 줄인다', async () => {
+  await strip('bus/01', { name: '인도자', kind: '모니터' })
+  await strip('bus/02', { name: '드럼', kind: '모니터' })
+  sim.set('/ch/04/mix/02/level', -5)
+  await play('feedback', 1700)
+  const asked = await press('feedback', '무대')
+  expect(asked.text).toContain('모니터로 보내는 양부터')
+  expect(asked.rule!.targets!.map((t) => t.id)).toEqual(['bus/01', 'bus/02'])
+  expect(JSON.stringify(options(asked))).not.toContain('fader')
+  const item = await press('feedback', '무대', 'bus/02')
+  expect(options(item)[0]).toEqual([['/ch/04/mix/02/level', near(-8)]])
+  expect(item.rule!.targets).toBeUndefined()
+  expect((await press('feedback', '무대', 'bus/01')).text).toContain('거의 보내지 않고')
+  // 방금 올린 것은 묻기 전에 먼저 준다
+  await pc.call('change', [{ address: VOCAL, value: 4 }])
+  const back = await press('feedback', '무대')
+  expect(options(back)[0]).toEqual([[VOCAL, near(0)]])
+  expect(back.rule!.targets).toHaveLength(2)
+})
+
+test('무대에서 안 들려요: 마이크나 모니터가 꺼져 있으면 올리기 대신 그것을 켜게 한다', async () => {
+  await strip('bus/01', { name: '인도자', kind: '모니터' })
+  sim.set('/ch/04/mix/on', false)
+  sim.set('/bus/01/mix/on', false)
+  await play('normal')
+  const muted = await press('quiet', '무대', 'ch/04')
+  expect(muted.text).toContain('채널 뮤트')
+  expect(options(muted)).toEqual([[['/ch/04/mix/on', true]]])
+  sim.set('/ch/04/mix/on', true)
+  await play('normal', 100)
+  expect(options(await press('quiet', '무대', 'ch/04'))).toEqual([[['/bus/01/mix/on', true]]])
+})
+
+test('방송: 꺼졌거나 방송으로 안 보내는 마이크를 이름으로 알리고, 찌그러지면 방송을 본다', async () => {
+  await strip('bus/16', { name: '유튜브', kind: '방송 송출' })
+  for (const ch of ['01', '02', '03', '04', '05', '06']) sim.set(`/ch/${ch}/mix/16/level`, 0)
+  sim.set('/ch/01/mix/16/on', false)
+  sim.set('/ch/02/mix/on', false)
+  await play('normal')
+  const { text } = await press('quiet', '방송')
+  expect(text).toMatch(/방송으로 거의 보내지 않는 마이크: 채널 1 설교\./)
+  expect(text).toMatch(/꺼져 있는 마이크: 채널 2 사회\./)
+  const clip = await press('clip', '방송')
+  expect(clip.text).toContain('알맞은 크기')
+  expect(JSON.stringify(clip.proposal?.options.map((o) => o.title) ?? [])).not.toContain('올리기')
+})
+
+test('전체가 다 그래요: 메인을 보고 할 일을 알리며, 예배 중에는 믹서 본체를 가리킨다', async () => {
+  await play('normal')
+  const ids = (await press('loud')).rule!.targets!.map((t) => t.id)
+  expect(ids.slice(0, 3)).toEqual(['all', 'unsure', 'ch/01'])
+  const all = await press('loud', '', 'all')
+  expect(all.proposal).toBeUndefined()
+  expect(all.text).toContain('관리자')
+  sim.set('/main/st/mix/fader', -30)
+  await play('normal', 100)
+  expect((await press('quiet', '', 'all')).text).toMatch(/메인 페이더가 .*-30/)
+  // 모르겠으면 몇 개로 좁혀 준다
+  sim.set('/ch/08/mix/fader', 6)
+  await play('normal', 100)
+  const few = (await press('loud', '', 'unsure')).rule!.targets!
+  expect(few[0].id).toBe('ch/08')
+  expect(few).toHaveLength(6)
+  sim.set('/ch/09/mix/on', false)
+  await play('normal', 100)
+  expect((await press('quiet', '', 'unsure')).rule!.targets![0].id).toBe('ch/09')
+
+  await pc.call('setService', true)
+  expect((await press('quiet', '', 'all')).text).toContain('믹서 본체')
+  sim.set('/main/st/mix/on', false)
+  await play('normal', 100)
+  const off = (await press('quiet')).text
+  expect(off).toContain('믹서 본체')
+  expect(off).not.toContain('관리자가 메인을 켜야')
+})
+
+test('뮤트 그룹을 풀 때는 누구 소리가 켜지는지 채널 맵 이름으로 묻고, 켤 때는 묻지 않는다', async () => {
+  await strip('ch/04', { name: '김집사' })
+  sim.set('/ch/04/grp/mute', 1)
+  await play('normal', 100)
+  const at = '/config/mute/1'
+  expect((await pc.call('change', [{ address: at, value: true }])).value.ok).toBe(true)
+  expect((await pc.call('change', [{ address: at, value: false }])).value).toMatchObject({
+    need: 'confirm',
+    text: expect.stringContaining('김집사'),
+  })
+})
+
 test('보호한 채널은 카드로 만들지 않고 이유를 알리며, 이상한 요청은 거절한다', async () => {
   await strip('ch/04', { protected: true })
   await play('normal')
   const item = await press('loud', '', 'ch/04')
   expect(item.proposal).toBeUndefined()
   expect(item.text).toContain('보호')
+  expect(item.text).not.toContain('AI')
+  sim.set(VOCAL, -40)
+  await play('normal', 100)
+  expect((await press('quiet', '', 'ch/04')).text).toMatch(/페이더가 .*내려가[^]*관리자/)
   expect((await pc.call('diagnose', { symptom: 'constructor', place: '' })).error).toBeTruthy()
   expect((await pc.call('diagnose', null)).error).toBeTruthy()
   // 없는 채널이면 다시 고르게 한다

@@ -24,6 +24,7 @@ beforeEach(async () => {
     db,
     client: () => client,
     limits: () => DEFAULT_LIMITS,
+    named: (v) => v,
     isProtected: (a) => a.startsWith('/ch/10/'),
     isClipping: (a) => a === '/headamp/008/gain',
     isHot: () => false,

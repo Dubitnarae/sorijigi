@@ -1,11 +1,12 @@
 // AI 없이 하는 진단. 빠른 버튼의 증상을 미터와 믹서 값으로 살펴 안내나 제안 카드를 만든다.
 // 카드는 AI 제안과 똑같이 안전 규칙을 거치고, 사람이 눌러야 적용된다.
-import { stripName } from '../../../../packages/shared/labels.ts'
+import { dbText, stripName } from '../../../../packages/shared/labels.ts'
 import {
   busPair,
   headamp,
   headampOf,
   mutedBy,
+  OFF_DB,
   two,
   type Limits,
   type Place,
@@ -13,7 +14,7 @@ import {
   type Symptom,
   type Value,
 } from '../../../../packages/shared/mixer.ts'
-import { kindOf, QUIET_DB } from '../engine/rules.ts'
+import { GUARDED, kindOf, QUIET_DB } from '../engine/rules.ts'
 import symptoms from './symptoms.json' with { type: 'json' }
 import { dcasOf, makeOption, naming, usedStrips, type Context, type Draft } from './tools.ts'
 
@@ -28,6 +29,12 @@ const LOW_DB = -10
 const TOP_DB = 10
 const OPTIONS = 3
 const ITEMS = 4
+const LOW_MAIN = -20
+const GUESSES = 5
+const WHOLE = { id: 'all', label: '전체가 다 그래요' }
+const UNSURE = { id: 'unsure', label: '잘 모르겠어요' }
+const FAR =
+  '앞에서는 잘 들리고 뒤에서만 작다면 스피커 소리가 닿지 않는 것입니다. 키우면 앞만 시끄러워지니 스피커 방향을 먼저 봐 주세요.'
 const IDLE_MS = 30_000
 const RECENT_MS = 10 * 60_000
 
@@ -52,6 +59,7 @@ export async function diagnose(
 
   const used = usedStrips(c.real, c.strips, false)
   const channels = used.filter((s) => s.id.startsWith('ch'))
+  const guarded = (id: string) => used.some((s) => s.id === id && s.protected)
   const number = (id: string) => Number(id.split('/')[1])
   const active = (id: string) => !mutedBy(values, number(id)).length && !meter(id)?.noSignal
   /** 페이더를 지난 뒤의 크기 어림 */
@@ -67,13 +75,25 @@ export async function diagnose(
     const refused = new Set<string>()
     for (const d of drafts) {
       const r = await makeOption(c, d)
-      if ('refused' in r) refused.add(r.refused)
+      if ('refused' in r)
+        refused.add(
+          r.refused.includes(GUARDED)
+            ? '보호된 채널입니다. 관리자가 믹서 탭이나 믹서 본체에서 직접 조절해야 합니다.'
+            : r.refused,
+        )
       else if (options.length < OPTIONS) options.push(r)
     }
     return options.length
       ? { text, options }
       : { text: [text, ...refused].filter(Boolean).join('\n') }
   }
+  /** 메인은 AI 로도 카드로도 바꾸지 않는다. 예배 중에는 관리자도 이 화면에서 바꿀 수 없다 */
+  const main = (desk: string, screen: string) =>
+    c.engine.service
+      ? `믹서 본체에서 메인(LR)${desk}. 예배 모드에서는 이 화면으로 메인을 바꿀 수 없습니다.`
+      : `관리자가 메인${screen}.`
+  const MAIN_OFF = `메인 소리가 꺼져 있어 예배당 전체에 소리가 나지 않습니다. ${main('의 MUTE를 눌러 풀어 주세요', '을 켜야 합니다')}`
+  const mainDb = num('/main/st/mix/fader')
   const cause = `흔한 원인: ${symptoms.find((s) => s.id === symptom)?.cause}.`
 
   function pickChannel(): Diagnosis {
@@ -83,28 +103,82 @@ export async function diagnose(
     const shown = naming(c.real, c.strips, false)
     return {
       text: '어느 소리인가요?',
-      targets: ids.map((id) => ({ id, label: stripName(shown, id) })),
+      targets: [WHOLE, UNSURE, ...ids.map((id) => ({ id, label: stripName(shown, id) }))],
     }
+  }
+
+  /** 어느 소리인지 모를 때: 작다면 덜 나가는 것부터, 크다면 큰 것부터 몇 개만 보인다 */
+  function guess(): Diagnosis {
+    const less = symptom === 'quiet'
+    const out = (id: string) => (mutedBy(values, number(id)).length ? -Infinity : loudness(id))
+    const list = channels
+      .filter((s) => (less ? !meter(s.id)?.noSignal : active(s.id)))
+      .toSorted((a, b) => (less ? 1 : -1) * (out(a.id) - out(b.id) || 0))
+      .slice(0, GUESSES)
+    const shown = naming(c.real, c.strips, false)
+    return {
+      text: list.length
+        ? `지금 ${less ? '들어오지만 작게 나가는' : '크게 나가는'} 소리부터 ${list.length}개입니다. 이 가운데 있나요?`
+        : '지금 소리가 들어오는 채널이 없습니다. 소리가 날 때 다시 눌러 주세요.',
+      targets: [...list.map(({ id }) => ({ id, label: stripName(shown, id) })), WHOLE],
+    }
+  }
+
+  /** 전체 크기는 메인이나 모니터 전체로 맞춘다. 카드로 만들지 않고 누가 어디서 할지 알린다 */
+  function whole(): Diagnosis {
+    const up = symptom === 'quiet'
+    if (place === '무대')
+      return {
+        text: `모니터 전체는 믹서 탭의 버스에서 그 모니터의 페이더를 2 dB씩 ${up ? '올려' : '내려'} 맞춥니다. 한 사람 소리만 문제면 그 채널을 골라 주세요.`,
+      }
+    const at = `지금 메인 페이더는 ${dbText(mainDb)} dB입니다.`
+    const move = up ? '올려' : '내려'
+    const how = main(
+      ` 페이더를 2 dB쯤 ${move} 주세요`,
+      ` 페이더를 2 dB쯤 ${move} 주세요(믹서 본체에서도 됩니다)`,
+    )
+    if (!up) return { text: `${at} ${how}` }
+    const lines = [
+      mainDb < LOW_MAIN ? `메인 페이더가 많이 내려가 있습니다(${dbText(mainDb)} dB).` : at,
+      meter('main/1')?.noSignal
+        ? '메인으로 나가는 소리가 없습니다. 점검 탭의 점검하기로 꺼진 DCA나 뮤트 그룹이 있는지 봐 주세요.'
+        : `${how} 메인이 제자리인데도 작으면 앰프와 스피커 전원을 봐 주세요.`,
+      place === '뒤' && FAR,
+    ]
+    return { text: lines.filter(Boolean).join('\n') }
+  }
+
+  const monitors = used.filter((s) => s.kind === '모니터')
+  const NO_MONITOR =
+    '어느 버스가 무대 모니터인지 정해져 있지 않습니다. 관리자가 채널 맵의 버스에서 쓰임새를 “모니터”로 골라 주면 진단할 수 있습니다.'
+  /** 하나뿐이면 그것, 여럿이면 고른 것. 없으면 되묻는다 */
+  const monitorOf = (bus?: string) =>
+    monitors.length === 1 ? monitors[0] : monitors.find((s) => s.id === bus)
+  const WHOSE = '누가 듣는 모니터인가요?'
+  function pickMonitor(ch = ''): Target[] {
+    const shown = naming(c.real, c.strips, false)
+    return monitors.map((s) => ({
+      id: `${ch} ${s.id}`.trim(),
+      label: `${stripName(shown, s.id)}${s.place && ` (${s.place})`}`,
+    }))
   }
 
   /** 무대 사람이 듣는 소리는 모니터로 보내는 양으로 맞춘다 */
   async function monitor(ch: string, bus: string | undefined, up: boolean): Promise<Diagnosis> {
-    const list = used.filter((s) => s.kind === '모니터')
-    if (!list.length)
-      return {
-        text: '어느 버스가 무대 모니터인지 정해져 있지 않습니다. 관리자가 채널 맵의 버스에서 쓰임새를 “모니터”로 골라 주면 진단할 수 있습니다.',
-      }
-    const to = list.length === 1 ? list[0] : list.find((s) => s.id === bus)
-    if (!to) {
-      const shown = naming(c.real, c.strips, false)
-      return {
-        text: '누가 듣는 모니터인가요?',
-        targets: list.map((s) => ({
-          id: `${ch} ${s.id}`,
-          label: `${stripName(shown, s.id)}${s.place && ` (${s.place})`}`,
-        })),
-      }
-    }
+    if (!monitors.length) return { text: NO_MONITOR }
+    const blocked = up && (await noSound(ch))
+    if (blocked) return blocked
+    const to = monitorOf(bus)
+    if (!to) return { text: WHOSE, targets: pickMonitor(ch) }
+    if (up && values[`/${to.id}/mix/on`] === false)
+      return answer(`${name(to.id)}: 모니터 자체가 꺼져 있습니다. 먼저 켜야 들립니다.`, [
+        {
+          title: `${name(to.id)} 켜기`,
+          reason: '이 모니터로는 아무 소리도 나가지 않습니다.',
+          effect: '이 모니터에서 소리가 다시 납니다.',
+          items: [{ address: `/${to.id}/mix/on`, value: true }],
+        },
+      ])
     const at = `/${ch}/mix/${to.id.slice(4)}`
     const now = num(`${at}/level`)
     const off = values[`${at}/on`] === false
@@ -112,8 +186,7 @@ export async function diagnose(
       return {
         text: '이 모니터로는 거의 보내지 않고 있습니다. 무대의 다른 스피커나 악기 소리인지 확인해 주세요.',
       }
-    const dead = values[`/${to.id}/mix/on`] === false
-    return answer(dead ? `${name(to.id)}: 모니터 자체가 꺼져 있습니다. 먼저 켜야 들립니다.` : '', [
+    return answer('', [
       {
         title: `${name(ch)} → ${name(to.id)}: 보내는 양 ${up ? '올리기' : '줄이기'}`,
         reason: up
@@ -131,9 +204,9 @@ export async function diagnose(
     ])
   }
 
-  async function quiet(ch: string): Promise<Diagnosis> {
-    const n = number(ch)
-    const why = mutedBy(values, n)
+  /** 꺼졌거나 들어오는 소리가 없으면 그 답. 이때는 올려도 소용없다 */
+  async function noSound(ch: string): Promise<Diagnosis | undefined> {
+    const why = mutedBy(values, number(ch))
     const silent = meter(ch)?.noSignal
     const check = silent
       ? `${name(ch)}: 믹서로 들어오는 소리가 없습니다. ① 마이크 전원과 배터리 ② 케이블과 수신기 ③ 지금 말하거나 연주하는 중인지 차례로 확인해 주세요.`
@@ -149,12 +222,18 @@ export async function diagnose(
         {
           title: `${name(ch)} 소리 켜기`,
           reason: `${why.join(', ')} 때문에 들리지 않습니다.`,
-          effect: 'DCA나 뮤트 그룹을 켜면 같이 묶인 다른 채널도 함께 켜집니다.',
+          effect: '뮤트를 풀면 같이 묶인 채널도 함께 소리가 납니다.',
           items: items.slice(0, ITEMS),
         },
       ])
     }
     if (silent) return { text: check }
+  }
+
+  async function quiet(ch: string): Promise<Diagnosis> {
+    const n = number(ch)
+    const blocked = await noSound(ch)
+    if (blocked) return blocked
     if (values[`/${ch}/mix/st`] === false)
       return {
         text: `${name(ch)}: 메인으로 보내기가 꺼져 있습니다. 믹서에서 이 채널의 메인(LR) 할당을 켜 주세요.`,
@@ -187,10 +266,13 @@ export async function diagnose(
       })
     return answer(
       [
-        num('/main/st/mix/fader') < -20 &&
-          '메인 페이더가 많이 내려가 있습니다. 전체가 작게 들리면 관리자가 메인을 올려야 합니다.',
-        place === '뒤' &&
-          '앞에서는 잘 들리고 뒤에서만 작다면 스피커 소리가 닿지 않는 것입니다. 키우면 앞만 시끄러워지니 스피커 방향을 먼저 봐 주세요.',
+        // 보호한 채널은 카드가 없어 원인이 보이지 않는다
+        guarded(ch) &&
+          now < LOW_DB &&
+          `${name(ch)}: 페이더가 많이 내려가 있습니다(${dbText(now)} dB).`,
+        mainDb < LOW_MAIN &&
+          `메인 페이더가 많이 내려가 있습니다. 전체가 작게 들리면 ${main(' 페이더를 올려 주세요', '을 올려야 합니다')}`,
+        place === '뒤' && FAR,
       ]
         .filter(Boolean)
         .join('\n'),
@@ -224,7 +306,7 @@ export async function diagnose(
     ])
   }
 
-  async function feedback(): Promise<Diagnosis> {
+  async function feedback(bus?: string): Promise<Diagnosis> {
     const heard = analysis.feedback().toSorted((a, b) => b.db - a.db)[0]
     const drafts: Draft[] = []
     // 조금 전에 올리거나 켠 것이 가장 흔한 원인
@@ -259,10 +341,30 @@ export async function diagnose(
         ],
       })
     }
-    const mic =
-      channels.find((s) => raised?.address.startsWith(`/${s.id}/`) && MICS.includes(s.kind))?.id ??
-      playing(MICS)[0]?.id
-    if (mic && raised?.address !== fader(mic))
+    // 모니터로 가는 소리는 페이더를 거치지 않는 일이 많아, 무대에서는 보내는 양을 줄인다
+    const stage = place === '무대' && monitors.length > 0
+    const to = stage ? monitorOf(bus) : undefined
+    const sent = (id: string) => {
+      const at = `/${id}/mix/${to!.id.slice(4)}`
+      return values[`${at}/on`] === false ? OFF_DB : num(`${at}/level`)
+    }
+    const heardThere = (id: string) => (meter(id)?.average ?? QUIET_DB) + sent(id)
+    const mics = playing(MICS).map((s) => s.id)
+    const mic = to
+      ? mics
+          .filter((id) => sent(id) > QUIET_DB)
+          .toSorted((a, b) => heardThere(b) - heardThere(a))[0]
+      : (channels.find((s) => raised?.address.startsWith(`/${s.id}/`) && MICS.includes(s.kind))
+          ?.id ?? mics[0])
+    const send = to && mic && `/${mic}/mix/${to.id.slice(4)}/level`
+    if (send && raised?.address !== send)
+      drafts.push({
+        title: `${name(mic)} → ${name(to.id)}: 보내는 양 줄이기`,
+        reason: '이 모니터로 가장 크게 나가는 마이크입니다. 예배당 소리는 그대로 둡니다.',
+        effect: '이 모니터에서만 이 마이크가 조금 작아지고 삐 소리가 줄어듭니다.',
+        items: [{ address: send, value: num(send) - by('send', 3) }],
+      })
+    if (!stage && mic && raised?.address !== fader(mic))
       drafts.push({
         title: `${name(mic)} 페이더 내리기`,
         reason: '지금 가장 의심되는 마이크입니다.',
@@ -298,19 +400,23 @@ export async function diagnose(
         num(fader(s.id)) > QUIET_DB &&
         meter(s.id, IDLE_MS)?.noSignal,
     )
-    return answer(
+    const r = await answer(
       [
         heard
           ? `${heard.hz} Hz 근처에서 삐 소리(하울링)가 의심됩니다.`
           : '지금은 삐 소리가 잡히지 않습니다. 또 나면 바로 다시 눌러 주세요.',
         idle.length > 0 &&
           `켜져 있지만 소리가 없는 마이크: ${idle.map((s) => name(s.id)).join(', ')}. 안 쓰는 것이면 먼저 꺼 주세요.`,
-        '심하면 그 마이크 페이더부터 내리고, 마이크가 스피커나 모니터를 향하지 않게 해 주세요.',
+        place === '무대' && !stage && NO_MONITOR,
+        to && !mic && `${name(to.id)}: 이 모니터로는 마이크 소리를 거의 보내지 않고 있습니다.`,
+        `심하면 그 마이크${stage ? '를 모니터로 보내는 양부터 줄이고' : ' 페이더부터 내리고'}, 마이크가 스피커나 모니터를 향하지 않게 해 주세요.`,
+        stage && !to && WHOSE,
       ]
         .filter(Boolean)
         .join('\n'),
       drafts,
     )
+    return stage && !to ? { ...r, targets: pickMonitor() } : r
   }
 
   async function buried(): Promise<Diagnosis> {
@@ -384,10 +490,11 @@ export async function diagnose(
     const bad = Array.from({ length: 32 }, (_, i) => `ch/${two(i + 1)}`).filter(
       (id) => meter(id, 30_000)?.clips,
     )
+    if (!bad.length && place === '방송') return broadcast()
     if (!bad.length)
       return {
         text: meter('main/1', 30_000)?.clips
-          ? '메인 출력이 너무 커서 찌그러집니다. 관리자가 메인 페이더를 내려 주세요.'
+          ? `메인 출력이 너무 커서 찌그러집니다. ${main(' 페이더를 내려 주세요', ' 페이더를 내려 주세요')}`
           : `최근 30초 동안 입력이 찌그러진 채널은 없습니다. 무선 송신기의 입력 감도나 배터리, 스피커와 앰프를 확인해 주세요.\n${cause}`,
       }
     const options: ProposalOption[] = []
@@ -479,20 +586,37 @@ export async function diagnose(
             }
           }),
         })
-      if (!heard.includes('loud') && symptom !== 'loud') move(true)
+      if (!heard.includes('loud') && symptom !== 'loud' && symptom !== 'clip') move(true)
       if (!heard.every((s) => s === 'low') && symptom !== 'quiet') move(false)
+    }
+    // 버스 전체가 알맞아도 한 사람만 안 나갈 수 있다. 일부러 뺀 것일 수 있어 이름만 알린다
+    const buses = out.filter((s) => s.id.startsWith('bus'))
+    if (buses.length && symptom !== 'loud' && symptom !== 'clip') {
+      const mics = channels.filter((s) => MICS.includes(s.kind))
+      const off = mics.filter((s) => mutedBy(values, number(s.id)).length)
+      const kept = mics.filter(
+        (s) =>
+          active(s.id) &&
+          buses.every(({ id }) => {
+            const at = `/${s.id}/mix/${id.slice(4)}`
+            return values[`${at}/on`] === false || num(`${at}/level`) <= QUIET_DB
+          }),
+      )
+      const names = (list: typeof mics) => list.map((s) => name(s.id)).join(', ')
+      if (kept.length) lines.push(`방송으로 거의 보내지 않는 마이크: ${names(kept)}.`)
+      if (off.length) lines.push(`꺼져 있는 마이크: ${names(off)}.`)
     }
     return answer(lines.join('\n'), drafts)
   }
 
-  if (symptom === 'feedback') return feedback()
+  if (symptom === 'feedback') return feedback(target)
   if (symptom === 'buried') return buried()
   if (symptom === 'clip') return clip()
   if (symptom === 'broadcast' || place === '방송') return broadcast()
   if (symptom === 'quiet' && place !== '무대' && values['/main/st/mix/on'] === false)
-    return {
-      text: '메인 소리가 꺼져 있어 예배당 전체에 소리가 나지 않습니다. 관리자가 메인을 켜야 합니다.',
-    }
+    return { text: MAIN_OFF }
+  if (target === WHOLE.id) return whole()
+  if (target === UNSURE.id) return guess()
   const [ch, bus] = target.split(' ')
   if (!/^ch\/(0[1-9]|[12]\d|3[0-2])$/.test(ch)) return pickChannel()
   if (place === '무대') return monitor(ch, bus, symptom === 'quiet')

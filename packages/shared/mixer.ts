@@ -431,17 +431,23 @@ export function busPair(values: Values, id: string): string | undefined {
   return `bus/${two(n === left ? left + 1 : left)}`
 }
 
+const bit = (bits: Value | undefined, n: number) => ((bits as number) >> (n - 1)) & 1
+/** 이 DCA 나 뮤트 그룹에 묶인 채널 */
+export const membersOf = (values: Values, what: 'dca' | 'mute', n: number) =>
+  Array.from({ length: 32 }, (_, i) => `ch/${two(i + 1)}`).filter((id) =>
+    bit(values[`/${id}/grp/${what}`], n),
+  )
+
 /** 채널이 소리 나지 않는 이유. 채널 자체 뮤트 말고도 DCA 와 뮤트 그룹이 끌 수 있다 */
 export function mutedBy(values: Values, ch: number): string[] {
   const at = chan(ch)
   const out: string[] = []
   if (values[`${at}/mix/on`] === false) out.push('채널 뮤트')
-  const has = (bits: Value | undefined, n: number) => ((bits as number) >> (n - 1)) & 1
   for (let d = 1; d <= 8; d++)
-    if (has(values[`${at}/grp/dca`], d) && values[`/dca/${d}/on`] === false)
+    if (bit(values[`${at}/grp/dca`], d) && values[`/dca/${d}/on`] === false)
       out.push(`DCA ${d} 뮤트`)
   for (let g = 1; g <= 6; g++)
-    if (has(values[`${at}/grp/mute`], g) && values[`/config/mute/${g}`] === true)
+    if (bit(values[`${at}/grp/mute`], g) && values[`/config/mute/${g}`] === true)
       out.push(`뮤트 그룹 ${g}`)
   return out
 }

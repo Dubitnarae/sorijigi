@@ -213,7 +213,7 @@ main.syncing {
 
 .mutegroups {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 8px;
 }
@@ -223,6 +223,30 @@ main.syncing {
   font-size: 13px;
   color: #a3a9b3;
   text-align: center;
+}
+
+/* 옆 칸은 두 줄로 놓여 한 칸이 글자 세 개 너비다 */
+.mutegroups .toggle {
+  padding: 2px 0;
+  overflow: hidden;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.who {
+  display: block;
+  color: #a3a9b3;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.mutegroups .who span {
+  display: block;
+  padding: 0 3px;
+  overflow: hidden;
+  color: inherit;
+  font-size: inherit;
+  text-overflow: ellipsis;
 }
 
 .overview,
@@ -291,6 +315,11 @@ main.syncing {
 .strip.picked {
   outline: 2px solid #6b8fc7;
   outline-offset: -2px;
+}
+
+.strip .note {
+  letter-spacing: -0.03em;
+  text-align: center;
 }
 
 .strip button {
@@ -1151,7 +1180,9 @@ output .by {
   }
 
   .mutegroups .toggle {
+    padding: 2px 6px;
     min-width: 44px;
+    max-width: 84px;
   }
 
   .bar {

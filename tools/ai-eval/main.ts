@@ -66,6 +66,7 @@ for (let n = 0; n < CASES.length; n++) {
     db,
     client: () => client,
     limits: () => DEFAULT_LIMITS,
+    named: (v) => v,
     isProtected: () => false,
     isClipping: () => false,
     isHot: () => false,

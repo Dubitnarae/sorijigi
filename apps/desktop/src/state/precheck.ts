@@ -1,5 +1,5 @@
 // 예배 전 점검: 믹서 값만 보고 놓치기 쉬운 것을 찾는다. 아무것도 바꾸지 않는다.
-import { dbText, label, stripName } from '../../../../packages/shared/labels.ts'
+import { dbText, label, some, stripName } from '../../../../packages/shared/labels.ts'
 import {
   busPair,
   headamp,
@@ -16,7 +16,6 @@ import { kindOf, QUIET_DB } from '../engine/rules.ts'
 const LOW_DB = -20
 const DOWN_DB = -60
 const DRIFT_DB = 6
-const NAMES = 6
 
 /** 이 채널의 게인 주소들: 디지털 게인과, 있으면 마이크 입력 게인 */
 const gainsOf = (values: Values, ch: number) => {
@@ -38,8 +37,6 @@ export function precheck(real: Values, strips: StripInfo[], base?: Values): Find
   const used = usedStrips(real, strips, false)
   const num = (address: string) => Number(values[address] ?? 0)
   const off = (address: string) => values[address] === false
-  const some = (texts: string[]) =>
-    texts.slice(0, NAMES).join(', ') + (texts.length > NAMES ? ` 외 ${texts.length - NAMES}개` : '')
   const names = (ids: string[]) => some(ids.map((id) => stripName(values, id)))
   const members = (what: 'dca' | 'mute', n: number) =>
     used.filter((s) => (num(`/${s.id}/grp/${what}`) >> (n - 1)) & 1).map((s) => s.id)
@@ -54,7 +51,10 @@ export function precheck(real: Values, strips: StripInfo[], base?: Values): Find
   }
 
   if (off('/main/st/mix/on'))
-    tell('/main/st/mix/on', '메인 소리가 꺼져 있습니다. 예배당 전체에 소리가 안 납니다.')
+    tell(
+      '/main/st/mix/on',
+      '메인 소리가 꺼져 있습니다. 예배당 전체에 소리가 안 납니다. 관리자가 메인을 켜거나 믹서 본체에서 메인(LR)의 MUTE를 눌러 푸세요(예배 모드에서는 본체로만 됩니다).',
+    )
   else if (num('/main/st/mix/fader') < LOW_DB)
     tell(
       '/main/st/mix/fader',
@@ -64,7 +64,9 @@ export function precheck(real: Values, strips: StripInfo[], base?: Values): Find
   for (let g = 1; g <= 6; g++)
     if (values[`/config/mute/${g}`] === true) {
       const who = members('mute', g)
-      bad.push(`뮤트 그룹 ${g}: 켜져 있습니다.${who.length ? ` 꺼진 것: ${names(who)}` : ''}`)
+      bad.push(
+        `뮤트 그룹 ${g}: 소리를 끄고 있습니다.${who.length ? ` 꺼진 것: ${names(who)}.` : ''} 믹서 탭의 뮤트 그룹에서 ${g}번을 눌러 푸세요.`,
+      )
     }
   const dcas: string[] = []
   for (let d = 1; d <= 8; d++) {
@@ -73,7 +75,10 @@ export function precheck(real: Values, strips: StripInfo[], base?: Values): Find
     dcas.push(`dca/${d}`)
     const name = stripName(values, `dca/${d}`)
     if (off(`/dca/${d}/on`))
-      tell(`/dca/${d}/on`, `${name}: 뮤트되어 있습니다. 꺼진 것: ${names(who)}`)
+      tell(
+        `/dca/${d}/on`,
+        `${name}: 뮤트되어 있습니다. 꺼진 것: ${names(who)}. 믹서 탭 → DCA(묶음)에서 뮤트를 눌러 푸세요.`,
+      )
     else if (num(`/dca/${d}/fader`) < LOW_DB)
       tell(`/dca/${d}/fader`, `${name}: 페이더가 많이 내려가 있습니다. 묶인 것: ${names(who)}`)
   }

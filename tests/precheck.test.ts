@@ -48,9 +48,9 @@ test('메인, 뮤트 그룹, DCA 가 꺼진 것을 묶인 채널과 함께 알�
     }),
   )
   expect(found).toHaveLength(3)
-  expect(found[0]).toContain('메인 소리가 꺼져')
-  expect(found[1]).toMatch(/뮤트 그룹 2.*보컬 1/)
-  expect(found[2]).toMatch(/DCA 7 설교: 뮤트.*채널 1 설교/)
+  expect(found[0]).toMatch(/메인 소리가 꺼져.*본체/)
+  expect(found[1]).toMatch(/뮤트 그룹 2.*끄고 있습니다.*보컬 1.*눌러/)
+  expect(found[2]).toMatch(/DCA 7 설교: 뮤트.*채널 1 설교.*눌러/)
 })
 
 test('방송과 모니터 버스만 보고, 다른 버스와 테라스 매트릭스는 보지 않는다', () => {

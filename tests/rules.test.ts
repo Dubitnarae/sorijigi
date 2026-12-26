@@ -68,3 +68,9 @@ test.each<[string, Partial<Check>, 'no' | 'confirm' | undefined]>([
   ['신고자 되돌리기', { role: 'reporter', to: -1, source: 'restore' }, 'no'],
   ['라우팅', { address: '/config/routing/IN/1-8', to: 'A1-8' }, 'no'],
 ])('규칙: %s', (_, c, need) => expect(check({ ...base, ...c })?.need).toBe(need))
+
+test('손으로 하다 한도에 걸리면 다른 길을 알려 주고, AI 에게는 이유만 준다', () => {
+  const text = (c: Partial<Check>) => check({ ...base, to: 9, ...c })!.text
+  expect(text({})).toMatch(/본체.*기록 탭/)
+  expect(text({ source: 'proposal' })).toBe('한 번에 6 dB까지만 바꿀 수 있습니다.')
+})

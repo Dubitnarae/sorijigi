@@ -1,6 +1,7 @@
 // 변경 엔진: 믹서에 쓰는 유일한 곳. 검사 → 이전 값 저장 → 실행(램프) → 다시 읽어 확인 → 기록
-import { label } from '../../../../packages/shared/labels.ts'
+import { label, some, stripName } from '../../../../packages/shared/labels.ts'
 import {
+  membersOf,
   UNDO,
   type ChangeItem,
   type ChangeResult,
@@ -41,6 +42,8 @@ type Deps = {
   db: Db
   client: () => X32Client | undefined
   limits: () => Limits
+  /** 사람에게 보일 이름을 채널 맵대로 바꾼 값 */
+  named: (values: Values) => Values
   isProtected: (address: string) => boolean
   isClipping: (address: string) => boolean
   /** 메인 출력이 이미 큰지, 이 채널에 들어오는 소리가 없는지(AI 제안에만 쓴다) */
@@ -109,7 +112,7 @@ export class ChangeEngine {
   async #check(req: Request): Promise<Checked | Refusal> {
     const client = this.#deps.client()
     if (client?.status.phase !== 'ready') return refuse('믹서와 연결된 뒤에 바꿀 수 있습니다.')
-    const values: Values = Object.fromEntries(client.values)
+    const values = this.#deps.named(Object.fromEntries(client.values))
 
     const wanted: { address: string; to: Value }[] = []
     for (const { address, value } of req.items) {
@@ -146,7 +149,12 @@ export class ChangeEngine {
           ...refuse(`${label(values, address)}: ${v.text}`),
           rule: `${address}: ${v.text}`,
         }
-      if (v) question ||= `${label(values, address)}: ${v.text}`
+      const who =
+        v && kindOf(address) === 'muteGroup'
+          ? membersOf(values, 'mute', Number(address.at(-1))).map((id) => stripName(values, id))
+          : []
+      if (v)
+        question ||= `${label(values, address)}: ${v.text}${who.length ? ` 켜지는 것: ${some(who)}` : ''}`
     }
     const items = wanted
       .map(({ address, to }) => ({ address, before: now.get(address)!, after: to }))
