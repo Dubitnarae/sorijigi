@@ -22,6 +22,8 @@ type Deps = {
 export class ServiceMode {
   #d: Deps
   #state: State
+  /** 디스크가 가득 차는 등으로 저장하지 못했다. 다음 tick 에 다시 한다 */
+  #unsaved = false
 
   constructor(deps: Deps) {
     this.#d = deps
@@ -49,6 +51,7 @@ export class ServiceMode {
 
   /** 시간표 칸이 바뀔 때만 켜고 끈다. 그래서 예배 중에 관리자가 끄면 꺼진 채로 있다 */
   tick(now = new Date()) {
+    if (this.#unsaved) this.#save({})
     const slot = slotKey(this.#d.slots(), now)
     if (slot === this.#state.slot) return
     if (this.#state.slot) this.set(false, now.getTime())
@@ -58,6 +61,12 @@ export class ServiceMode {
 
   #save(patch: Partial<State>) {
     this.#state = { ...this.#state, ...patch }
-    this.#d.db.setSetting('service', JSON.stringify(this.#state))
+    // 저장하지 못해도 예배 모드는 켜지고 꺼져야 한다
+    try {
+      this.#d.db.setSetting('service', JSON.stringify(this.#state))
+      this.#unsaved = false
+    } catch {
+      this.#unsaved = true
+    }
   }
 }

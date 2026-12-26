@@ -21,7 +21,8 @@ export type Sim = {
   drop: (address: string, args: unknown[]) => boolean
   get: (address: string) => Value
   /** 믹서 앞에서 손으로 바꾼 것처럼 값을 바꾸고 구독자에게 알린다 */
-  set: (address: string, value: Value) => void
+  /** quiet 는 알림이 빠진 상황 흉내 */
+  set: (address: string, value: Value, quiet?: boolean) => void
   /** 씬을 부른 것처럼 한꺼번에 바꾸고, 전체를 다시 읽으라고 알린다 */
   load: (entries: [string, Value][]) => void
   close: () => void
@@ -145,9 +146,9 @@ export async function startSim(port = 10023): Promise<Sim> {
     writes: [],
     drop: () => false,
     get: (address) => LEAVES.get(address)!.fromOsc(values.get(address)!.v as string | number),
-    set(address, value) {
+    set(address, value, quiet) {
       values.set(address, writeLeaf(address, value))
-      notify(address)
+      if (!quiet) notify(address)
     },
     load(entries) {
       for (const [address, value] of entries) values.set(address, writeLeaf(address, value))

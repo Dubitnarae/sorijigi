@@ -151,6 +151,25 @@ test('앞의 작업이 같은 채널을 켜는 중이면 뮤트는 그 뒤에 �
   expect(sim.get('/bus/02/mix/on')).toBe(false)
 })
 
+test('디스크가 가득 차 기록하지 못해도 믹서는 바뀌고, 그 사실을 알린다', async () => {
+  const id = await put(FADER, -3).then((r) => (r.ok ? r.entry!.id : 0))
+  db.sql.exec(`
+    CREATE TRIGGER full1 BEFORE INSERT ON change_log BEGIN SELECT RAISE(ABORT, 'disk is full'); END;
+    CREATE TRIGGER full2 BEFORE UPDATE ON change_log BEGIN SELECT RAISE(ABORT, 'disk is full'); END;
+  `)
+  expect(await put('/ch/04/mix/on', false)).toMatchObject({
+    ok: true,
+    entry: null,
+    note: expect.stringContaining('기록'),
+  })
+  expect(sim.get('/ch/04/mix/on')).toBe(false)
+  // 이어지는 페이더 기록을 고쳐 적지 못해도, 되돌린 표시를 못 해도 같다
+  expect(await put(FADER, -5)).toMatchObject({ ok: true })
+  expect(sim.get(FADER)).toBeCloseTo(-5, 1)
+  expect(await engine.undo(admin, id, true)).toMatchObject({ ok: true })
+  expect(sim.get(FADER)).toBeCloseTo(0, 1)
+})
+
 test('큰 변경은 0.5초에 걸쳐 조금씩 움직인다', async () => {
   const start = performance.now()
   await put(FADER, -20)

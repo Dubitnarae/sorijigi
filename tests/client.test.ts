@@ -79,12 +79,12 @@ test('한 번쯤 생존 확인이 빠져도 끊긴 것으로 보지 않는다', 
 
 test('믹서에서 씬을 부르면 전체를 다시 읽는다', async () => {
   await phase('ready')
-  let asked = 0
-  sim.drop = (address) => (address === '/node' && asked++, false)
+  const asked = new Set<unknown>()
+  sim.drop = (address, [node]) => (address === '/node' && asked.add(node), false)
   client.receive({ address: '/-show/prepos/current', args: [3] })
   expect(client.status.phase).toBe('syncing')
   await phase('ready')
-  expect(asked).toBe(NODES.length)
+  expect(asked.size).toBe(NODES.length)
 })
 
 test('자동 검색으로 믹서를 찾는다', async () => {

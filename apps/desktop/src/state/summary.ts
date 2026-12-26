@@ -1,7 +1,7 @@
 // 예배 후 요약: 그동안의 변경 이력을 다음 봉사자가 읽을 글로 모은다. AI 없이도 만들어진다.
 import { label, valueText } from '../../../../packages/shared/labels.ts'
 import type { LogEntry, Value, Values } from '../../../../packages/shared/mixer.ts'
-import { looksSame } from '../engine/engine.ts'
+import { looksSame } from '../mixer/params.ts'
 
 const LINES = 20
 const clock = (at: number) =>

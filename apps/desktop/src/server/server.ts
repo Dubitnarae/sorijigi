@@ -19,6 +19,7 @@ import {
   type Alert,
   type Api,
   type ChangeResult,
+  type DiffItem,
   type Checks,
   type ClientMessage,
   type Handover,
@@ -628,7 +629,11 @@ export async function startServer({
     onChange(on, since) {
       log.add('service', { on })
       const at = Date.now()
-      if (!on) saveHandover({ from: since, at, text: facts(since, at) })
+      try {
+        if (!on) saveHandover({ from: since, at, text: facts(since, at) })
+      } catch (e) {
+        log.add('save-fail', { error: scrub(String(e)) })
+      }
       broadcast({ t: 'shared', shared: shared() })
     },
   })
@@ -797,6 +802,7 @@ export async function startServer({
   }
 
   /** 화면이 부를 수 있는 기능. 인자는 밖에서 온 값이므로 그대로 믿지 않는다 */
+  const listOf = (seen: unknown) => (Array.isArray(seen) ? (seen as DiffItem[]) : undefined)
   const api: {
     [K in Exclude<keyof Api, 'login' | 'resume' | 'change' | 'logout'>]: (
       who: Me,
@@ -818,9 +824,9 @@ export async function startServer({
       engine.takeSnapshot(String(name).trim().slice(0, 60) || '이름 없음')
     },
     diff: (who, id) => engine.diff(who, Number(id)),
-    restore(who, id) {
+    restore(who, id, seen) {
       const name = engine.snapshots().find((s) => s.id === Number(id))?.reason
-      return engine.restore(who, `복원: ${name}`, engine.diff(who, Number(id)))
+      return engine.restore(who, `복원: ${name}`, engine.diff(who, Number(id)), listOf(seen))
     },
     precheck: checkNow,
     check(who, id, on) {
@@ -850,11 +856,11 @@ export async function startServer({
       settings.deletePreset(Number(id))
     },
     presetDiff: (who, id) => engine.compare(who, settings.preset(Number(id)).data),
-    loadPreset(who, id) {
+    loadPreset(who, id, seen) {
       // 예배 중에 한꺼번에 바뀌면 위험하다. 급할 때의 복구는 스냅샷 복원으로 한다
       if (engine.service) throw new Error('예배 모드에서는 프리셋을 불러올 수 없습니다.')
       const { name, data } = settings.preset(Number(id))
-      return engine.restore(who, `프리셋: ${name}`, engine.compare(who, data))
+      return engine.restore(who, `프리셋: ${name}`, engine.compare(who, data), listOf(seen))
     },
     setService(who, on) {
       if (on !== true) adminOnly(who)
@@ -1240,6 +1246,9 @@ export async function startServer({
   return {
     url,
     inService: () => engine.service,
+    /** 지금 접속해 있는 태블릿·휴대폰 수 */
+    devices: () => new Set([...peers].flatMap((p) => p.session ?? [])).size,
+    remoteOn: () => !!remote,
     remoteURL: () => remote && `http://127.0.0.1:${remote.port}`,
     close() {
       closed = true

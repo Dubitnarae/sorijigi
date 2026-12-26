@@ -276,6 +276,7 @@ async function confirmed(run: (yes: boolean) => Promise<ChangeResult>): Promise<
       r = await run(true)
     }
     if (!r.ok) toast(r.text)
+    else if (r.note) toast(r.note)
     return r.ok
   } catch (e) {
     toast((e as Error).message)
@@ -285,12 +286,14 @@ async function confirmed(run: (yes: boolean) => Promise<ChangeResult>): Promise<
 export const change = (items: ChangeItem[]) => confirmed((yes) => api.change(items, yes))
 export const undo = async (id: number, seen = false) => {
   let done: LogEntry | null = null
+  let noted = false
   const ok = await confirmed(async (yes) => {
     const r = await api.undo(id, yes || seen)
     if (r.ok) done = r.entry
+    noted = r.ok && !!r.note
     return r
   })
-  if (ok) toast(`되돌렸습니다. ${done ? changes(done) : ''}`)
+  if (ok && !noted) toast(`되돌렸습니다. ${done ? changes(done) : ''}`)
   return ok
 }
 const changes = ({ items: [i, ...more] }: LogEntry) =>

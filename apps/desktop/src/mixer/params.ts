@@ -242,6 +242,14 @@ export function same(address: string, a: Value, b: Value): boolean {
   return Math.abs((kind.toOsc(a) as number) - (kind.toOsc(b) as number)) < 1e-6
 }
 
+/** /node 로 읽은 값은 0.1 단위 글자라 같은 값도 조금 달라 보인다. 화면에서 같아 보이면 같다고 본다 */
+export function looksSame(address: string, a: Value, b: Value) {
+  if (typeof a !== 'number') return a === b
+  const { format, parse } = LEAVES.get(address)!
+  const [x, y] = [a, b].map((v) => parse(format(v)) as number)
+  return Math.abs(x - y) <= Math.max(0.1, Math.abs(y) * 0.001) + 1e-9
+}
+
 /** from 에서 to 로 가는 중간값들(끝값 포함). 페이더 위치가 고르게 움직이도록 믹서 눈금에서 나눈다 */
 export function ramp(address: string, from: Value, to: Value, steps: number): Value[] {
   const kind = LEAVES.get(address)!

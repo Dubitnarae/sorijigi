@@ -361,6 +361,32 @@ test('시간표: 시작과 끝에만 바꾸고, 중간에 끈 것은 존중한�
   expect(engine.service).toBe(true)
 })
 
+test('저장하지 못해도 예배 모드는 켜지고, 저장은 다음에 다시 한다', () => {
+  const slots = [{ day: 0, start: '09:00', end: '10:30', name: '1부' }]
+  const at = (time: string) => new Date(`2026-12-20T${time}:00`)
+  let full = true
+  const flaky = {
+    ...db,
+    setSetting(key: string, value: string) {
+      if (full) throw new Error('database or disk is full')
+      db.setSetting(key, value)
+    },
+  }
+  const engine = { service: false, takeSnapshot: vi.fn() } as unknown as ChangeEngine
+  const mode = new ServiceMode({ db: flaky, engine, slots: () => slots, onChange: () => {} })
+  mode.tick(at('09:00'))
+  expect(engine.service).toBe(true)
+  mode.set(false)
+  expect(engine.service).toBe(false)
+  mode.set(true)
+  full = false
+  mode.tick(at('09:01'))
+  expect(JSON.parse(db.getSetting('service')!)).toMatchObject({
+    on: true,
+    slot: expect.stringContaining('09:00'),
+  })
+})
+
 test('시간표 저장: 잘못된 칸은 거절하고, 지금이 예배 시간이면 바로 켠다', async () => {
   const day = new Date().getDay()
   for (const bad of [
@@ -394,7 +420,19 @@ test('프리셋: 범위만 담고, 차이를 보여 준 뒤 되돌린다. 예배
   expect((await pc.call('loadPreset', id)).error).toContain('예배 모드')
   expect(sim.writes).toEqual([])
   await pc.call('setService', false)
-  expect((await pc.call('loadPreset', id)).value.ok).toBe(true)
+  // 목록을 본 뒤 달라졌으면 바꾸지 않고 다시 보게 한다
+  const seen = (await pc.call('presetDiff', id)).value
+  sim.set('/ch/05/mix/on', false)
+  await play('normal', 100)
+  expect((await pc.call('loadPreset', id, seen)).value).toMatchObject({
+    ok: false,
+    text: expect.stringContaining('다시'),
+  })
+  expect(sim.writes).toEqual([])
+  sim.set('/ch/05/mix/on', true)
+  sim.set(VOCAL, -20.02) // 화면에서 같아 보이면 달라진 것이 아니다
+  await play('normal', 100)
+  expect((await pc.call('loadPreset', id, seen)).value.ok).toBe(true)
   expect(sim.get(VOCAL)).toBeCloseTo(0, 1)
   expect(sim.get(EQ)).toBeCloseTo(6, 1)
   expect(sim.get('/headamp/000/phantom')).toBe(false)

@@ -25,7 +25,8 @@ import {
 import { stripName } from '../../../../packages/shared/labels.ts'
 import type { Db } from '../db/db.ts'
 import { scrub, type Log } from '../log.ts'
-import { looksSame, type ChangeEngine } from '../engine/engine.ts'
+import type { ChangeEngine } from '../engine/engine.ts'
+import { looksSame } from '../mixer/params.ts'
 import { halfway } from '../engine/rules.ts'
 import type { X32Client } from '../mixer/client.ts'
 import type { Analysis } from '../state/analysis.ts'
@@ -282,13 +283,19 @@ export class Assistant {
     this.#store(full)
     // 새 대화를 시작하면 DB 에서는 지워지므로 기록에 남긴다
     this.#d.log('chat', full)
-    this.#d.db.sql.prepare('DELETE FROM chat WHERE id < ?').run(this.#items[0].id)
     this.#d.onChat()
   }
+  /** 저장하지 못해도(디스크 가득 참) 대화와 적용은 이어져야 한다 */
   #store(item: ChatItem) {
-    this.#d.db.sql
-      .prepare('INSERT OR REPLACE INTO chat (id, data) VALUES (?, ?)')
-      .run(item.id, JSON.stringify(item))
+    const { sql } = this.#d.db
+    try {
+      sql
+        .prepare('INSERT OR REPLACE INTO chat (id, data) VALUES (?, ?)')
+        .run(item.id, JSON.stringify(item))
+      sql.prepare('DELETE FROM chat WHERE id < ?').run(this.#items[0].id)
+    } catch (e) {
+      this.#d.log('save-fail', { error: String(e) })
+    }
   }
   #update(id: number, patch: Partial<Proposal>) {
     this.#items = this.#items.map((i) =>

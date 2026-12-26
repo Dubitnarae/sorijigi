@@ -92,7 +92,9 @@ export type LogEntry = {
 }
 /** confirm: 한 번 더 확인하고 confirmed 로 다시 보내면 된다 */
 export type ChangeResult =
-  { ok: true; entry: LogEntry | null } | { ok: false; need: 'confirm' | 'no'; text: string }
+  /** note: 바뀌었지만 알려야 할 것(기록을 남기지 못함) */
+  | { ok: true; entry: LogEntry | null; note?: string }
+  | { ok: false; need: 'confirm' | 'no'; text: string }
 /** 예배 전 점검에서 찾은 것. bad 가 아니면 알아 두면 되는 것 */
 export type Finding = { bad: boolean; text: string }
 /** scene 은 마지막으로 부른 씬(읽지 못하면 빈 글), baseAt 은 기준을 저장한 때.
@@ -202,7 +204,8 @@ export type Api = {
   snapshots: () => Snapshot[]
   takeSnapshot: (name: string) => void
   diff: (snapshotId: number) => DiffItem[]
-  restore: (snapshotId: number) => ChangeResult
+  /** seen: 미리 본 목록. 그사이 달라졌으면 바꾸지 않는다 */
+  restore: (snapshotId: number, seen?: DiffItem[]) => ChangeResult
   /** 예배 전 점검. 믹서 값을 읽기만 한다 */
   precheck: () => Precheck
   /** 준비 체크리스트의 항목을 체크하거나 푼다 */
@@ -216,7 +219,7 @@ export type Api = {
   savePreset: (name: string, scope: Scope) => void
   deletePreset: (id: number) => void
   presetDiff: (id: number) => DiffItem[]
-  loadPreset: (id: number) => ChangeResult
+  loadPreset: (id: number, seen?: DiffItem[]) => ChangeResult
   setService: (on: boolean) => void
   setViewOnly: (on: boolean) => void
   /** 가상 믹서로 바꾸거나 실제로 돌아온다. 곧 서버가 다시 열린다 */

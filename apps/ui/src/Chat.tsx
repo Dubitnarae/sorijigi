@@ -76,12 +76,18 @@ function Option({ id, n, o, proposal, learn }: OptionProps) {
   const open = proposal.status === 'open'
   const apply = async (half: boolean) => {
     setBusy(true)
-    await applyProposal(id, n, half)
+    const done = await applyProposal(id, n, half)
     setBusy(false)
+    // 카드 아래에 생기는 「들어 보니 어떤가요?」가 칸 밖에 남지 않게 한다
+    if (done)
+      requestAnimationFrame(() =>
+        root.current?.closest('li')?.querySelector('.felt')?.scrollIntoView({ block: 'nearest' }),
+      )
   }
+  const root = useRef<HTMLElement>(null)
   const skipped = proposal.chosen !== undefined && proposal.chosen !== n
   return (
-    <section className={`option ${open ? '' : 'closed'} ${skipped ? 'dim' : ''}`}>
+    <section ref={root} className={`option ${open ? '' : 'closed'} ${skipped ? 'dim' : ''}`}>
       <h4>
         {proposal.options.length > 1 && `${'ABC'[n]}. `}
         {o.title}
@@ -190,7 +196,7 @@ function Item({ i, last, precise, ai, learn, onGuide }: ItemProps) {
   )
 }
 
-export function Chat({ onSettings }: { onSettings: () => void }) {
+export function Chat({ shown, onSettings }: { shown: boolean; onSettings: () => void }) {
   const { items, busy, spent } = useStore((s) => s.chat)
   const ai = useStore((s) => s.shared.ai)
   const [text, setText] = useState('')
@@ -203,7 +209,16 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
   // 한 칸만 정해 두었으면 그 칸을 쓴다. 예배 중에는 빠른 쪽이 먼저
   const precise = ai.fast ? careful && !!ai.precise && !service : !!ai.precise
   const end = useRef<HTMLLIElement>(null)
-  useEffect(() => void end.current?.scrollIntoView({ block: 'end' }), [items.length, busy])
+  const quick = useRef<HTMLDetailsElement>(null)
+  /** 답이 빠른 버튼에 밀려 안 보이지 않게 접는다 */
+  const fold = () => void (quick.current!.open = false)
+  const lastId = items.at(-1)?.id
+  // 답은 첫머리부터 읽게 한다. 끝에 맞추면 카드의 제목과 바뀌는 값이 가려지고 「적용」만 보인다.
+  // shown 은 좁은 화면에서 대화 탭을 열 때
+  useEffect(() => {
+    if (busy) end.current?.scrollIntoView({ block: 'end' })
+    else end.current?.previousElementSibling?.scrollIntoView({ block: 'start' })
+  }, [lastId, busy, shown])
 
   const send = async () => {
     const question = text.trim()
@@ -267,13 +282,24 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
       </ul>
       {guide && <Guide key={guide.n} id={guide.id} onClose={() => setGuide(undefined)} />}
       {/* AI 가 답하는 중이거나 실패해도 바로 쓸 수 있게 늘 둔다 */}
-      <details open={!ready || !items.length || items.at(-1)?.role === 'note'}>
-        <summary>빠른 버튼(AI 없이 진단)</summary>
-        <Quick onPick={(q) => void tryCall(api.diagnose(q))} />
+      <details ref={quick} open={!items.length || items.at(-1)?.role === 'note'}>
+        <summary>{items.length ? '다른 증상 누르기' : '빠른 버튼'}(AI 없이 진단)</summary>
+        <Quick
+          onPick={(q) => {
+            fold()
+            void tryCall(api.diagnose(q))
+          }}
+        />
         <p className="dim">직접 확인하며 차례로 풀기</p>
         <div className="guides">
           {TROUBLES.map((t) => (
-            <button key={t.id} onClick={() => openGuide(t.id)}>
+            <button
+              key={t.id}
+              onClick={() => {
+                fold()
+                openGuide(t.id)
+              }}
+            >
               {t.title}
             </button>
           ))}

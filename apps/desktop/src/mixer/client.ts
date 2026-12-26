@@ -10,7 +10,7 @@ import {
 } from '../../../../packages/shared/mixer.ts'
 import { METERS, readMeters, type Frame } from './meters.ts'
 import { decode, encode, type OscArg, type OscMessage } from './osc.ts'
-import { LEAVES, NODES, parseNode, readLeaf, writeLeaf } from './params.ts'
+import { LEAVES, looksSame, NODES, parseNode, readLeaf, writeLeaf } from './params.ts'
 
 const SCENE = '/-show/prepos/current'
 const READS = ['/info', '/node', '/xremote', '/batchsubscribe', '/renew']
@@ -28,6 +28,12 @@ const MAX_TRIES = 6
 const WINDOW = 8
 // 이만큼 답이 없으면 빠진 것으로 보고 자리를 비운다(다시 묻는 것은 RETRY_MS 뒤)
 const SLOT_MS = 100
+
+// 알림이 빠지면 옛 값이 남으므로 연결된 동안 조금씩 다시 묻는다. 소리 크기와 켜짐은 약 13초,
+// 나머지는 약 11분에 한 바퀴라 1초에 6번만 묻는다
+const REFRESH_MS = 200
+const LOUD = /^(ch|bus|mtx)\/\d\d\/mix$|^dca\/\d$|^config\/mute$|^main\/st\/mix$/
+const [HOT, COLD] = [true, false].map((loud) => NODES.filter((n) => LOUD.test(n) === loud))
 
 export class X32Client extends EventEmitter<{
   status: [MixerStatus]
@@ -51,6 +57,8 @@ export class X32Client extends EventEmitter<{
   #heard = -Infinity
   #remoteAt = -Infinity
   #aliveAt = -Infinity
+  #freshAt = -Infinity
+  #fresh = 0
 
   constructor(host: string, port = 10023) {
     super()
@@ -161,6 +169,12 @@ export class X32Client extends EventEmitter<{
       this.#send('/xremote')
     }
     if (this.status.phase !== 'offline') this.#keepMeters(now)
+    if (this.status.phase === 'ready' && now - this.#freshAt >= REFRESH_MS) {
+      this.#freshAt = now
+      const n = this.#fresh++
+      this.#send('/node', [{ t: 's', v: HOT[n % HOT.length] }])
+      if (n % 2) this.#send('/node', [{ t: 's', v: COLD[((n - 1) / 2) % COLD.length] }])
+    }
     for (const [node, q] of this.#asked) {
       if (now - q.at < RETRY_MS) continue
       if (q.tries >= MAX_TRIES) {
@@ -235,7 +249,15 @@ export class X32Client extends EventEmitter<{
     } else if (address === 'node' || address === '/node') {
       const r = parseNode(String(args[0]))
       if (!r) return
-      this.#apply(r.values)
+      // 글자로 온 값은 반올림되어 있어, 같아 보이면 알고 있던 값을 둔다
+      this.#apply(
+        r.values.filter(([a, v]) => {
+          const old = this.values.get(a)
+          return old === undefined || !looksSame(a, old, v)
+        }),
+      )
+      if (this.status.missing.includes(r.node))
+        this.#setStatus({ missing: this.status.missing.filter((n) => n !== r.node) })
       if (this.#asked.delete(r.node)) this.#pump()
     } else if (address === this.#asking?.address) {
       // 물어본 답이다. 씬을 불렀다는 알림과 주소가 같아서 먼저 가른다

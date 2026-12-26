@@ -1,14 +1,18 @@
 import { release } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, dialog, powerSaveBlocker, safeStorage, shell } from 'electron'
 import electronUpdater from 'electron-updater'
-import { openDb } from './db/db.ts'
+import { askBeforeClose } from './close.ts'
+import { backup, openSafe } from './db/db.ts'
 import { startApp } from './app.ts'
 import { openLog, scrub } from './log.ts'
 import { tunnelWith } from './server/support.ts'
 import { createUpdater } from './updater.ts'
 
 const PORT = 8932
+const BACKUP_AFTER_MS = 60_000
+const HOUR_MS = 3_600_000
+const POWER_MS = 10_000
 
 app.setAppUserModelId('com.dubitnarae.sorijigi')
 // 두 번 켜면 두 프로그램이 같은 믹서를 다루게 되므로 하나만 허용한다
@@ -30,7 +34,9 @@ else {
     log.add('start', { version: app.getVersion(), windows: release() })
     try {
       const dev = process.env.ELECTRON_RENDERER_URL
-      const db = openDb(join(app.getPath('userData'), 'sorijigi.db'))
+      const file = join(app.getPath('userData'), 'sorijigi.db')
+      const { db, from } = openSafe(file)
+      if (from !== undefined) log.add('db-broken', { from })
       const { autoUpdater } = electronUpdater
       const updater = app.isPackaged ? createUpdater(autoUpdater) : undefined
       autoUpdater.on('error', (e) => trouble('update-fail', e))
@@ -87,7 +93,61 @@ else {
         if (url.startsWith('https://') || url === guide) void shell.openExternal(url)
         return { action: 'deny' }
       })
+      askBeforeClose(
+        win,
+        () => {
+          const n = server.devices()
+          if (!server.inService() && !n) return ''
+          const now = server.inService()
+            ? '예배 모드입니다'
+            : `태블릿·휴대폰 ${n}대가 쓰는 중입니다`
+          return `${now}. 소리지기를 끄면 태블릿·휴대폰도 모두 끊깁니다. 믹서 소리는 그대로 나옵니다.`
+        },
+        async (message) => {
+          const buttons = ['계속 쓰기', '끄기']
+          const r = await dialog.showMessageBox(win!, {
+            type: 'warning',
+            title: '소리지기',
+            message,
+            buttons,
+            cancelId: 0,
+            noLink: true,
+          })
+          return r.response === 1
+        },
+      )
       void win.loadURL(page)
+      if (from !== undefined)
+        void dialog.showMessageBox(win, {
+          type: 'warning',
+          title: '소리지기',
+          message: from
+            ? `저장 파일이 상해서 ${from}에 남긴 사본으로 열었습니다. 그 뒤에 바꾼 설정과 기록은 없습니다.`
+            : '저장 파일이 상했고 남긴 사본도 없어 처음 상태로 열었습니다. 설정에서 백업 파일을 가져오거나 다시 정해 주세요.',
+          detail: '상한 파일은 지우지 않고 이름만 바꿔 두었습니다. 믹서는 그대로입니다.',
+        })
+      const save = () => {
+        try {
+          backup(db, file)
+        } catch (e) {
+          trouble('backup-fail', e)
+        }
+      }
+      // 켜지는 것을 늦추지 않게 나중에, 며칠씩 켜 두어도 날마다 남긴다
+      const first = setTimeout(save, BACKUP_AFTER_MS)
+      const daily = setInterval(save, HOUR_MS)
+      // 태블릿으로만 쓰는 동안 PC 가 잠들면 모두 끊긴다. 화면은 꺼져도 된다
+      let awake: number | undefined
+      const power = setInterval(() => {
+        const need = server.inService() || server.remoteOn()
+        if (need) awake ??= powerSaveBlocker.start('prevent-app-suspension')
+        else if (awake !== undefined) awake = void powerSaveBlocker.stop(awake)
+      }, POWER_MS)
+      app.on('will-quit', () => {
+        clearTimeout(first)
+        clearInterval(daily)
+        clearInterval(power)
+      })
       // 인터넷이 없어도 쓰는 데 지장이 없으므로 조용히 넘어간다
       updater?.check().catch(() => {})
     } catch (e) {

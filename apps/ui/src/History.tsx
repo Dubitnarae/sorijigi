@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { label, valueText } from '../../../packages/shared/labels.ts'
 import {
   SCOPES,
@@ -25,13 +25,21 @@ export function Change({ address, from, to }: { address: string; from: Value; to
   )
 }
 
-type Diff = { title: string; items: DiffItem[]; run: () => Promise<ChangeResult> }
+type Diff = {
+  title: string
+  items: DiffItem[]
+  load: () => Promise<DiffItem[]>
+  run: (seen: DiffItem[]) => Promise<ChangeResult>
+}
 /** 무엇이 바뀌는지 보여 주고 승인받는다 */
-function Preview({ diff, onClose }: { diff: Diff; onClose: () => void }) {
+function Preview({ diff, onClose }: { diff: Diff; onClose: (next?: Diff) => void }) {
   const [busy, setBusy] = useState(false)
+  // 긴 목록 아래쪽에서 눌러도 보이게 한다
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => void box.current?.scrollIntoView({ block: 'nearest' }), [diff])
   const usable = diff.items.filter((i) => !i.blocked).length
   return (
-    <div className="preview">
+    <div ref={box} className="preview">
       <h4>{diff.title}</h4>
       {diff.items.length === 0 && <p>지금과 같습니다. 바뀌는 것이 없습니다.</p>}
       <div className="scroll">
@@ -47,15 +55,18 @@ function Preview({ diff, onClose }: { diff: Diff; onClose: () => void }) {
         disabled={!usable || busy}
         onClick={async () => {
           setBusy(true)
-          const r = await tryCall(diff.run())
+          const r = await tryCall(diff.run(diff.items))
+          // 거절되면 그사이 달라졌을 수 있으므로 지금 목록으로 바꿔 보여 준다
+          const items = r?.ok === false ? await tryCall(diff.load()) : undefined
           setBusy(false)
-          if (r) toast(r.ok ? '바꿨습니다.' : r.text)
+          if (r) toast(r.ok ? (r.note ?? '바꿨습니다.') : r.text)
           if (r?.ok) onClose()
+          else if (items) onClose({ ...diff, items })
         }}
       >
         {busy ? '바꾸는 중…' : `${usable}개 항목 바꾸기`}
       </button>
-      <button onClick={onClose}>취소</button>
+      <button onClick={() => onClose()}>취소</button>
     </div>
   )
 }
@@ -107,7 +118,7 @@ function Presets() {
         </form>
       )}
       {service && <p className="warn">예배 모드에서는 프리셋을 불러올 수 없습니다.</p>}
-      {diff && <Preview diff={diff} onClose={() => setDiff(null)} />}
+      {diff && <Preview diff={diff} onClose={(next) => setDiff(next ?? null)} />}
       {!list.length && <p className="dim">저장한 프리셋이 없습니다.</p>}
       <ul className="list">
         {list.map((p) => (
@@ -122,12 +133,14 @@ function Presets() {
               <button
                 disabled={service}
                 onClick={async () => {
-                  const items = await tryCall(api.presetDiff(p.id))
+                  const load = () => api.presetDiff(p.id)
+                  const items = await tryCall(load())
                   if (items)
                     setDiff({
                       title: `“${p.name}” 프리셋을 불러오면`,
                       items,
-                      run: () => api.loadPreset(p.id),
+                      load,
+                      run: (seen) => api.loadPreset(p.id, seen),
                     })
                 }}
               >
@@ -182,7 +195,7 @@ function Snapshots() {
         </label>
         <button>지금 상태 저장</button>
       </form>
-      {diff && <Preview diff={diff} onClose={() => setDiff(null)} />}
+      {diff && <Preview diff={diff} onClose={(next) => setDiff(next ?? null)} />}
       <ul className="list">
         {list.map((s) => (
           <li key={s.id}>
@@ -191,12 +204,14 @@ function Snapshots() {
             </span>
             <button
               onClick={async () => {
-                const items = await tryCall(api.diff(s.id))
+                const load = () => api.diff(s.id)
+                const items = await tryCall(load())
                 if (items)
                   setDiff({
                     title: `“${s.reason}”(${when(s.at)})으로 돌리면`,
                     items,
-                    run: () => api.restore(s.id),
+                    load,
+                    run: (seen) => api.restore(s.id, seen),
                   })
               }}
             >

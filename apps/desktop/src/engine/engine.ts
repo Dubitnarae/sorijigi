@@ -15,7 +15,7 @@ import {
 } from '../../../../packages/shared/mixer.ts'
 import type { Db } from '../db/db.ts'
 import type { X32Client } from '../mixer/client.ts'
-import { LEAVES, normalize, ramp, same } from '../mixer/params.ts'
+import { looksSame, normalize, ramp, same } from '../mixer/params.ts'
 import { check, kindOf, opens, type Verdict } from './rules.ts'
 
 const TOTAL_WINDOW_MS = 30_000
@@ -166,17 +166,30 @@ export class ChangeEngine {
       return { ok: true, entry: null }
     }
 
+    // 디스크가 가득 차 기록하지 못해도 급한 뮤트는 되어야 한다
+    let lost = false as boolean
+    const keep = <T>(save: () => T): T | undefined => {
+      try {
+        return save()
+      } catch {
+        lost = true
+      }
+    }
     // 쓰기 전에 남겨야 중간에 꺼져도 이전 값을 알 수 있다
-    const id = this.#record(req, items)
+    const id = keep(() => this.#record(req, items))
     for (const i of items) this.#remember(i.address, i.before)
     const good = await write(client, items).catch(() => false)
-    if (!good)
-      this.#deps.db.sql.prepare("UPDATE change_log SET result = 'failed' WHERE id = ?").run(id)
-    else if (req.undoes) this.#markUndone(req.undoes)
-    const entry = this.entry(id)!
-    this.#deps.onLog(entry)
+    const entry = keep(() => {
+      if (!good && id)
+        this.#deps.db.sql.prepare("UPDATE change_log SET result = 'failed' WHERE id = ?").run(id)
+      if (good && req.undoes) this.#markUndone(req.undoes)
+      return id && this.entry(id)
+    })
+    if (entry) this.#deps.onLog(entry)
+    const note =
+      '바뀌었지만 기록은 남기지 못해 되돌리기로는 돌아올 수 없습니다. 방송실 PC의 디스크에 빈 자리가 있는지 확인해 주세요.'
     return good
-      ? { ok: true, entry }
+      ? { ok: true, entry: entry || null, ...(lost && { note }) }
       : refuse('믹서에 값이 제대로 들어갔는지 확인하지 못했습니다. 믹서 화면을 확인해 주세요.')
   }
 
@@ -329,8 +342,25 @@ export class ChangeEngine {
     })
   }
 
-  /** 미리 보여 준 차이 가운데 막히지 않은 것을 되돌린다 */
-  restore(who: Who, reason: string, items: DiffItem[]): Promise<ChangeResult> {
+  /** 미리 보여 준 차이 가운데 막히지 않은 것을 되돌린다. seen 은 사람이 본 목록 */
+  async restore(
+    who: Who,
+    reason: string,
+    items: DiffItem[],
+    seen?: DiffItem[],
+  ): Promise<ChangeResult> {
+    const old = new Map(seen?.map((i) => [i.address, i]))
+    const alike = items.every((i) => {
+      const o = old.get(i.address)
+      return (
+        o &&
+        !o.blocked === !i.blocked &&
+        looksSame(i.address, i.from, o.from) &&
+        looksSame(i.address, i.to, o.to)
+      )
+    })
+    if (seen && (old.size !== items.length || !alike))
+      return refuse('목록을 본 뒤에 바뀐 것이 있습니다. 새 목록을 보고 다시 눌러 주세요.')
     return this.apply({
       who,
       source: 'restore',
@@ -379,14 +409,6 @@ async function write(client: X32Client, items: Item[]): Promise<boolean> {
     if (retry) for (const i of wrong) client.write(i.address, i.after)
   }
   return false
-}
-
-/** /node 로 읽은 값은 0.1 단위 글자라 같은 값도 조금 달라 보인다. 화면에서 같아 보이면 같다고 본다 */
-export function looksSame(address: string, a: Value, b: Value) {
-  if (typeof a !== 'number') return a === b
-  const { format, parse } = LEAVES.get(address)!
-  const [x, y] = [a, b].map((v) => parse(format(v)) as number)
-  return Math.abs(x - y) <= Math.max(0.1, Math.abs(y) * 0.001) + 1e-9
 }
 
 const toEntry = (r: Record<string, unknown>): LogEntry => ({

@@ -377,7 +377,7 @@ export function App() {
               <p className="page">
                 {online
                   ? '믹서와 연결되기를 기다리는 중입니다.'
-                  : '방송실 PC가 켜져 있는지, 이 기기의 Wi-Fi가 교회 것인지 확인해 주세요. 저절로 다시 이어집니다. 급하면 믹서를 직접 만지세요.'}
+                  : '방송실 PC에 소리지기가 켜져 있는지(꺼졌으면 다시 켜기), 이 기기의 Wi-Fi가 교회 것인지 확인해 주세요. 저절로 다시 이어집니다. 급하면 믹서를 직접 만지세요.'}
               </p>
             ))}
           {shown === '점검' && <LineCheck />}
@@ -388,7 +388,7 @@ export function App() {
         {role === 'reporter' && !me?.support ? (
           <ReportForm />
         ) : (
-          <Chat onSettings={() => setTab('설정')} />
+          <Chat shown={shown === '대화'} onSettings={() => setTab('설정')} />
         )}
       </div>
       <footer>

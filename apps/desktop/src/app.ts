@@ -85,6 +85,8 @@ export async function startApp(
   return {
     url: server.url,
     inService: () => server.inService(),
+    devices: () => server.devices(),
+    remoteOn: () => server.remoteOn(),
     close() {
       closed = true
       server.close()
