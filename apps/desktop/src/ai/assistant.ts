@@ -509,6 +509,7 @@ export class Assistant {
     const next = this.#start(slot, {
       system: systemPrompt({
         service: this.#d.engine.service,
+        hidden: c.hideNames,
         limits: this.#d.limits(),
         strips: usedStrips(c.real, c.strips, c.hideNames),
         note: c.hideNames ? '' : this.#settings.note,

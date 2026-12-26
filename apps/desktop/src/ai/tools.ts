@@ -73,7 +73,7 @@ export function naming(values: Values, strips: StripInfo[], hide: boolean): Valu
 /** 이름 바로 뒤에 올 수 있는 말. 「인도자」의 「인도」처럼 다른 낱말의 앞부분은 이름으로 보지 않는다 */
 const TAIL =
   '(?=님?(?:(?:이|가|은|는|을|를|의|도|만|에|에서|에게|한테|께|께서|와|과|랑|이랑|하고|로|으로|보다|처럼|까지|부터|요|이요)(?:도|만|는|은)?)?(?![\\p{L}\\p{N}]))'
-/** 사람이 쓴 질문 속의 이름을 「채널 5」처럼 번호로 바꾼다. 똑같이 적혀 있고 한 곳만 가리킬 때만 바꾼다 */
+/** 사람이 쓴 질문 속의 이름을 「채널 5」처럼 번호로 바꾼다. 똑같이 적혀 있을 때만 바꾸고, 여러 곳의 이름이면 모두 적는다 */
 export function numbering(real: Values, strips: StripInfo[]): (text: string) => string {
   const owners = new Map<string, Set<string>>()
   for (const id of STRIPS) {
@@ -88,16 +88,17 @@ export function numbering(real: Values, strips: StripInfo[]): (text: string) => 
     }
   }
   if (!owners.size) return (text) => text
-  // 긴 이름부터 본다. 여럿을 가리키는 이름도 넣어야 그 안의 짧은 이름이 대신 바뀌지 않는다
+  // 긴 이름부터 본다. 숫자로 끝나는 이름은 「보컬 1번」처럼도 부른다
   const all = [...owners.keys()]
     .toSorted((a, b) => b.length - a.length)
-    .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + (/\d$/.test(n) ? '번?' : ''))
   const found = new RegExp(`(?<![\\p{L}\\p{N}])(?:${all.join('|')})${TAIL}`, 'gu')
   return (text) =>
-    text.replace(found, (name) => {
-      const [id, ...others] = owners.get(name)!
-      return others.length ? name : stripName({}, id)
-    })
+    text.replace(found, (name) =>
+      [...(owners.get(name) ?? owners.get(name.slice(0, -1))!)]
+        .map((id) => stripName({}, id))
+        .join(' 또는 '),
+    )
 }
 
 export type Strip = {

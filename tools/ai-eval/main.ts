@@ -108,8 +108,8 @@ for (let n = 0; n < CASES.length; n++) {
   const { items, spent } = assistant.chat()
   const item = items.at(-1)!
   cost += spent
-  // 답을 못 받은 것은 틀린 답이 아니다. 한도면 기다렸다 다시 묻고, 그래도 안 되면 채점하지 않고 멈춘다
-  const limited = item.role === 'note' && item.text.includes('사용 한도')
+  // 답을 못 받은 것은 틀린 답이 아니다. 한도에 걸렸거나 서버가 바쁘면 기다렸다 다시 묻고, 그래도 안 되면 채점하지 않고 멈춘다
+  const limited = item.role === 'note' && /사용 한도|서버가 바쁩니다/.test(item.text)
   if (limited || (item.role === 'note' && !spent)) {
     assistant.close()
     client.close()
@@ -119,7 +119,7 @@ for (let n = 0; n < CASES.length; n++) {
       console.log(`${n + 1}번에서 멈춤(채점 안 함): ${item.text}`)
       process.exit(1)
     }
-    console.log(`  사용 한도에 걸려 ${LIMIT_WAIT_MS / 1000}초 기다립니다…`)
+    console.log(`  사용 한도에 걸렸거나 서버가 바빠 ${LIMIT_WAIT_MS / 1000}초 기다립니다…`)
     await wait(LIMIT_WAIT_MS)
     n--
     continue

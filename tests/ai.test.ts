@@ -609,7 +609,7 @@ test('무료 모델에는 이름을 보내지 않는다. 앞선 답과 빠른 �
   expect(sent).not.toMatch(/김철수|철수자리|우리 교회 메모/)
 })
 
-test('이름을 숨길 때 질문 속 이름은 똑같이 적혀 있고 하나로 정해지면 번호로 바꾼다', async () => {
+test('이름을 숨길 때 질문 속 이름은 똑같이 적혀 있으면 번호로 바꾸고, 여러 곳이면 모두 적는다', async () => {
   const strip = { kind: '', grp: '', place: '', memo: '', protected: false }
   const map = [
     { id: 'ch/05', name: '싱어 3', kind: '보컬' },
@@ -629,14 +629,17 @@ test('이름을 숨길 때 질문 속 이름은 똑같이 적혀 있고 하나�
   expect(await sent('싱어 3이 안 들려요. 인도자 모니터도 작대요')).toContain(
     '채널 5이 안 들려요. 버스 2도 작대요',
   )
-  // 여럿을 가리키는 이름, 다른 낱말의 앞부분, 숫자뿐인 이름은 그대로
+  expect(await sent('싱어 3번이 커요')).toContain('채널 5이 커요')
+  expect(JSON.stringify(ai.requests.at(-1)!.body)).toContain('짐작하지 말고 번호로 되묻는다')
+  // 다른 낱말의 앞부분, 숫자뿐인 이름은 그대로
   expect(await sent('인도자가 작고 설교자는 3 dB 커요. 싱어 34는요?')).toContain(
-    '인도자가 작고 설교자는 3 dB 커요. 싱어 34는요?',
+    '채널 3 또는 채널 8 또는 채널 19 또는 버스 2 또는 DCA 6가 작고 설교자는 3 dB 커요. 싱어 34는요?',
   )
   // 화면의 대화에는 쓴 그대로 남는다
   expect(chat.items.some((i) => i.text.includes('싱어 3이 안 들려요'))).toBe(true)
   await use('claude')
   expect(await sent('싱어 3이 안 들려요')).toContain('싱어 3이 안 들려요')
+  expect(JSON.stringify(ai.requests.at(-1)!.body)).not.toContain('짐작하지 말고 번호로 되묻는다')
 })
 
 test('한 번에 하나만 묻고, 멈출 수 있다', async () => {
