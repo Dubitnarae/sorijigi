@@ -15,11 +15,13 @@ let client: X32Client
 let db: Db
 let engine: ChangeEngine
 let logs: LogEntry[]
+let hot = false
 beforeEach(async () => {
   sim = await startSim(0)
   client = new X32Client('127.0.0.1', sim.port)
   db = openDb(':memory:')
   logs = []
+  hot = false
   engine = new ChangeEngine({
     db,
     client: () => client,
@@ -27,7 +29,7 @@ beforeEach(async () => {
     named: (v) => v,
     isProtected: (a) => a.startsWith('/ch/10/'),
     isClipping: (a) => a === '/headamp/008/gain',
-    isHot: () => false,
+    isHot: () => hot,
     isSilent: (a) => a.startsWith('/ch/16/'),
     onLog: (e) => logs.push(e),
   })
@@ -259,6 +261,78 @@ test('팬은 한도 없이 움직이고 되돌릴 수 있지만, AI 제안과 �
 test('찌그러지고 있는 입력은 게인을 올릴 수 없고 내릴 수는 있다', async () => {
   expect(await put('/headamp/008/gain', 26)).toMatchObject({ ok: false, need: 'no' })
   expect((await put('/headamp/008/gain', 22)).ok).toBe(true)
+})
+
+test('메인이 이미 크면 키우는 제안만 막고, 줄이는 제안과 사람의 손은 막지 않는다', async () => {
+  hot = true
+  const card = (address: string, value: Value) =>
+    engine.apply({ who: admin, source: 'proposal', items: [{ address, value }], confirmed: true })
+  for (const [a, v] of [
+    [FADER, 2],
+    ['/headamp/003/gain', 60],
+    ['/dca/1/fader', 1],
+    ['/ch/04/mix/01/level', 3],
+  ] as [string, Value][])
+    expect(await card(a, v), a).toMatchObject({ need: 'no', text: expect.stringContaining('메인') })
+  expect(sim.writes).toEqual([])
+  expect((await card(FADER, -1)).ok).toBe(true)
+  expect((await put(FADER, 1)).ok).toBe(true)
+})
+
+test('뮤트를 푸는 것은 확인하기 전에는 믹서에 쓰지 않는다', async () => {
+  for (const [a, on] of [
+    ['/ch/04/mix/on', true],
+    ['/dca/1/on', true],
+    ['/config/mute/1', false],
+    ['/main/st/mix/on', true],
+  ] as [string, boolean][]) {
+    sim.set(a, !on)
+    expect(await put(a, on), a).toMatchObject({ ok: false, need: 'confirm' })
+    expect(sim.writes, a).toEqual([])
+    expect(sim.get(a), a).toBe(!on)
+    expect((await put(a, on, admin, true)).ok, a).toBe(true)
+    expect(sim.get(a), a).toBe(on)
+    sim.writes.length = 0
+  }
+})
+
+test('메인과 모니터로 보내는 양도 한 번에 뛰지 않고 20번에 나눠 움직인다', async () => {
+  for (const a of ['/main/st/mix/fader', '/ch/04/mix/01/level']) {
+    sim.writes.length = 0
+    sim.set(a, -5)
+    const to = -15
+    expect((await put(a, to)).ok, a).toBe(true)
+    expect(sim.writes, a).toEqual(Array(20).fill(a))
+    expect(sim.get(a), a).toBeCloseTo(to, 0)
+  }
+})
+
+test('복원은 뮤트 그룹을 켜는 것이 맨 먼저, 푸는 것이 맨 나중이다', async () => {
+  sim.set('/config/mute/1', true)
+  await vi.waitFor(() => expect(client.values.get('/config/mute/1')).toBe(true))
+  engine.takeSnapshot('리허설')
+  const [{ id }] = engine.snapshots()
+  sim.set('/config/mute/1', false)
+  sim.set('/config/mute/2', true)
+  sim.set(FADER, -5)
+  await vi.waitFor(() => expect(client.values.get(FADER)).toBeCloseTo(-5, 1))
+  await vi.waitFor(() => expect(engine.diff(admin, id)).toHaveLength(3))
+  expect((await engine.restore(admin, '리허설', engine.diff(admin, id))).ok).toBe(true)
+  expect(sim.writes[0]).toBe('/config/mute/1')
+  expect(sim.writes.at(-1)).toBe('/config/mute/2')
+  expect(sim.writes).toContain(FADER)
+})
+
+test('믹서에 쓰기 전에 이전 값부터 적어 둔다', async () => {
+  const write = vi.spyOn(client, 'write').mockImplementation(() => {
+    throw new Error('쓰는 순간 꺼짐')
+  })
+  await put(FADER, 2)
+  write.mockRestore()
+  expect(engine.history()[0]).toMatchObject({
+    result: 'failed',
+    items: [{ address: FADER, before: expect.closeTo(0, 1), after: expect.closeTo(2, 1) }],
+  })
 })
 
 test('연결이 끊기면 바꾸지 않는다', async () => {

@@ -2,6 +2,7 @@ import { once } from 'node:events'
 import { request } from 'node:http'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { WebSocket } from 'ws'
+import { DEFAULT_LIMITS } from '../packages/shared/mixer.ts'
 import type {
   Me,
   MixerStatus,
@@ -34,6 +35,7 @@ const start = async () =>
     remoteHost: '127.0.0.1',
     find: async () => [],
     secret: { seal: (t) => t, open: (t) => t },
+    version: '1.2.3',
   }))
 
 async function open(url: string) {
@@ -43,6 +45,7 @@ async function open(url: string) {
     values: {} as Values,
     status: null as MixerStatus | null,
     me: undefined as Me | undefined,
+    versions: [] as string[],
     held: {} as Record<string, string>,
     reports: [] as Report[],
     shared: undefined as Shared | undefined,
@@ -62,6 +65,7 @@ async function open(url: string) {
       seen.status = m.status ?? seen.status
     }
     if (m.t === 'me') seen.me = m.me
+    if (m.t === 'me' || m.t === 'login') seen.versions.push(m.version)
     if (m.t === 'held') seen.held[m.address] = m.name
     if (m.t === 'shared') seen.shared = m.shared
     if (m.t === 'reports') seen.reports = m.reports
@@ -287,6 +291,36 @@ test('사이에 맞는 PIN을 넣어도 틀린 횟수는 그대로 센다', asyn
   expect(await wrong()).toContain('1분')
 })
 
+test('접속할 때 PIN을 넣기 전부터 버전을 알려 옛 화면이 스스로 알 수 있다', async () => {
+  const a = await tablet('앞 태블릿', HELPER)
+  expect(a.seen.versions).toEqual(['1.2.3', '1.2.3'])
+  expect(pc.seen.versions).toEqual(['1.2.3'])
+})
+
+test('봉사자는 연결·기준·잠금·채널 맵·한도·시간표를 바꾸거나 남을 끊을 수 없다', async () => {
+  const helper = await tablet('앞 태블릿', HELPER)
+  const strip = { id: 'ch/04', name: 'x', kind: '', grp: '', place: '', protected: true, memo: '' }
+  const before = [db.getSetting('mixerIp'), (await pc.call('exportAll')).value]
+  await vi.waitFor(() => expect(pc.seen.remote!.devices).toHaveLength(1))
+  for (const t of [
+    ['connect', '127.0.0.2'],
+    ['saveBase'],
+    ['setViewOnly', true],
+    ['saveSlots', []],
+    ['saveStrip', strip],
+    ['saveLimits', DEFAULT_LIMITS],
+    ['kick', pc.seen.remote!.devices[0].id],
+    ['savePreset', 'x', 'all'],
+    ['deletePreset', 1],
+    ['saveAi', {}],
+  ] as [string, ...unknown[]][])
+    expect((await helper.call(...t)).error, t[0]).toContain('관리자만')
+  expect([db.getSetting('mixerIp'), (await pc.call('exportAll')).value]).toEqual(before)
+  expect(db.getSetting('gainBase')).toBeFalsy()
+  expect(pc.seen.shared!.viewOnly).toBe(false)
+  expect(helper.seen.closed).toBe(0)
+})
+
 test('다시 들어올 때는 PIN이 필요 없고, 30일이 지나거나 끊으면 끝난다', async () => {
   const a = await tablet('앞 태블릿', HELPER)
   const twin = await tablet('앞 태블릿', HELPER)
@@ -364,6 +398,10 @@ test('API 키와 PIN, 원격 켜기는 PC 에서만, 나머지 설정은 원격 
     ['saveAiKey', 'claude', 'sk-x'],
     ['savePin', 'reporter', ''],
     ['setRemote', false],
+    ['setDemo', true],
+    ['exportLog'],
+    ['startSupport', '', true],
+    ['importAll', '{}'],
   ] as [string, ...unknown[]][])
     expect((await admin.call(...t)).error, t[0]).toContain('방송실 PC에서만')
   expect((await admin.call('exportAll')).value).toContain('sorijigi')

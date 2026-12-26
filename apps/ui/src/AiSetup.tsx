@@ -214,7 +214,11 @@ export function AiSetup() {
           key={n}
           name={`예비 모델 ${n + 1}`}
           slot={slot}
-          onChange={(next) => set({ backups: ai.backups.toSpliced(n, 1, ...(next ? [next] : [])) })}
+          onChange={(next) => {
+            const backups = [...ai.backups]
+            backups.splice(n, 1, ...(next ? [next] : []))
+            set({ backups })
+          }}
         />
       ))}
       <p className="dim">

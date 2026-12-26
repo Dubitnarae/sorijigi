@@ -1,5 +1,5 @@
 import { once } from 'node:events'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, win32 } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -74,6 +74,16 @@ test('처음 켰을 때 믹서가 한 대만 보이면 저절로 붙고 주소�
   expect(sim.writes).toEqual([])
 })
 
+test('믹서가 여러 대 보이면 저절로 붙지 않고 고르기를 기다린다', async () => {
+  const one = { ip: '127.0.0.1', name: 'a', model: 'X32C', firmware: '4' }
+  await start([one, { ...one, ip: '127.0.0.2', name: 'b' }])
+  const { seen, call } = await join1()
+  expect((await call('search')).value).toHaveLength(2)
+  await new Promise((r) => setTimeout(r, 300))
+  expect(seen.status).toBeNull()
+  expect(db.getSetting('mixerIp')).toBeFalsy()
+})
+
 test('주소를 직접 넣어 연결하고, 잘못된 주소는 알려 준다', async () => {
   await start()
   const { ws, seen, call } = await join1()
@@ -127,6 +137,8 @@ test('설정 내보내기·가져오기: 잘못된 파일이면 아무것도 바
   expect(after.strips).toHaveLength(1)
   other.limits.fader = [99, 2]
   expect((await call('saveLimits', other.limits)).error).toContain('20 dB')
+  other.limits.fader = [2, 4]
+  expect((await call('saveLimits', other.limits)).error).toContain('클 수 없습니다')
 })
 
 test('보기만은 껐다 켜도 이어지고 화면의 변경을 막는다', async () => {
@@ -151,7 +163,14 @@ test('다른 웹사이트에서는 붙을 수 없고, 화면 폴더 밖의 파�
   expect(String(err)).toContain('401')
   const blank = new WebSocket(server.url.replace('http', 'ws'))
   expect(String((await once(blank, 'error'))[0])).toContain('401')
-  expect(await (await fetch(server.url)).text()).toContain('화면')
+  const page = await fetch(server.url)
+  expect(await page.text()).toContain('화면')
+  // 새 버전의 화면이 바로 보여야 하고, 이름에 해시가 든 파일은 다시 받지 않아도 된다
+  expect(page.headers.get('cache-control')).toBe('no-cache')
+  mkdirSync(join(dir, 'assets'))
+  writeFileSync(join(dir, 'assets', 'index-abc.js'), '1')
+  const asset = await fetch(`${server.url}/assets/index-abc.js`)
+  expect(asset.headers.get('cache-control')).toContain('immutable')
   writeFileSync(join(dir, '..', 'sorijigi-secret.txt'), 'x')
   for (const p of ['/..%2fsorijigi-secret.txt', '/..%5csorijigi-secret.txt', '/%00', '/없음'])
     expect((await fetch(server.url + p)).status, p).toBe(404)

@@ -232,7 +232,10 @@ export async function startServer({
       const file = uiFile(uiDir, req.url!)
       if (!file) throw new Error('화면 폴더 밖')
       const body = await readFile(file)
+      // 이름에 내용의 해시가 든 파일은 바뀌지 않고, 나머지는 새 버전이 바로 보여야 한다
+      const fixed = new URL(req.url!, 'http://x').pathname.startsWith('/assets/')
       res.writeHead(200, {
+        'cache-control': fixed ? 'max-age=31536000, immutable' : 'no-cache',
         'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
         'content-security-policy':
           "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
@@ -348,7 +351,7 @@ export async function startServer({
           const peer: Peer = { ws, ip: req.socket.remoteAddress!, seen: true }
           ws.on('pong', () => (peer.seen = true))
           serve(peer)
-          send(ws, { t: 'login' })
+          send(ws, { t: 'login', version })
         })
         remote = { http: server, wss: wssRemote, port: (server.address() as { port: number }).port }
         db.setSetting('remote', 'on')
@@ -424,7 +427,7 @@ export async function startServer({
       const peer: Peer = { ws, ip: SUPPORT_NAME, seen: true, outside: true }
       ws.on('pong', () => (peer.seen = true))
       serve(peer)
-      send(ws, { t: 'login' })
+      send(ws, { t: 'login', version })
     })
     tellSupport()
     try {
@@ -1067,7 +1070,7 @@ export async function startServer({
     peer.me = me
     peer.session = session
     const first: ServerMessage[] = [
-      { t: 'me', me },
+      { t: 'me', me, version },
       fullState(),
       { t: 'shared', shared: shared() },
       { t: 'alerts', alerts },

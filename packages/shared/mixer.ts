@@ -374,8 +374,8 @@ export type ServerMessage =
   | { t: 'log'; entry: LogEntry }
   | { t: 'chat'; chat: Chat }
   /** 로그인이 되어 화면을 쓸 수 있음 / PIN 이 필요함 */
-  | { t: 'me'; me: Me }
-  | { t: 'login' }
+  | { t: 'me'; me: Me; version: string }
+  | { t: 'login'; version: string }
   /** 다른 기기가 이 값을 움직이는 중. name 이 비면 놓은 것 */
   | { t: 'held'; address: string; name: string }
   | { t: 'reports'; reports: Report[] }

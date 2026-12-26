@@ -144,6 +144,19 @@ function StatusBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   )
 }
 
+/** 방송실 PC 만 새 버전이 되면 옛 화면이 새 기능을 잘못 부를 수 있다. 만지는 중일 수 있어 저절로 고치지는 않는다 */
+function Stale() {
+  if (!useStore((s) => s.stale)) return null
+  return (
+    <div className="alerts" role="status">
+      <span>소리지기가 새 버전이 되었습니다. 이 화면은 옛것입니다</span>
+      <button className="primary" onClick={() => location.reload()}>
+        새로 고치기
+      </button>
+    </div>
+  )
+}
+
 /** 어느 탭에서나 보이는 왼쪽 줄. 휴대폰에서는 위쪽 한 줄 */
 function Rail(p: { mixing: boolean; sending: boolean; onSending: () => void }) {
   const role = useStore((s) => s.me?.role)
@@ -304,8 +317,8 @@ function Alerts() {
   const values = useStore((s) => s.values)
   if (!alerts.length) return null
   // 가장 급한 하울링부터
-  const all = alerts
-    .toSorted((a, b) => Number(b.kind === 'feedback') - Number(a.kind === 'feedback'))
+  const all = [...alerts]
+    .sort((a, b) => Number(b.kind === 'feedback') - Number(a.kind === 'feedback'))
     .map((a) => (a.ch ? `${stripName(values, `ch/${two(a.ch)}`)}: ` : '') + a.text)
   return (
     <span className="alert" role="alert" title={all.join('\n')}>
@@ -335,6 +348,7 @@ export function App() {
   if (needPin)
     return (
       <>
+        <Stale />
         <Login />
         {toast && <div className="toast">{toast}</div>}
       </>
@@ -344,6 +358,7 @@ export function App() {
     <div className="app">
       {service && <div className="service-edge" />}
       <StatusBar tab={shown} setTab={setTab} />
+      <Stale />
       <DemoBar />
       {viewOnly && (
         <div className="alerts" role="status">

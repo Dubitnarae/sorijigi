@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { version } from '../../../package.json'
 import { label, valueText } from '../../../packages/shared/labels.ts'
 import {
   DEFAULT_LIMITS,
@@ -27,6 +28,8 @@ type Store = {
   /** 로그인한 사람. 없으면 PIN 을 넣어야 한다 */
   me: Me | null
   needPin: boolean
+  /** 방송실 PC 는 새 버전인데 이 화면은 옛것이다 */
+  stale: boolean
   /** 다른 기기가 움직이는 값: 주소 → 그 기기 이름 */
   held: Record<string, string>
   reports: Report[]
@@ -47,6 +50,7 @@ let store: Store = {
   online: false,
   me: null,
   needPin: false,
+  stale: false,
   held: {},
   reports: [],
   remote: null,
@@ -190,6 +194,7 @@ function open() {
   ws.onmessage = (e) => {
     quiet = 0
     const m: ServerMessage = JSON.parse(e.data)
+    if ('version' in m && m.version) set({ stale: m.version !== version })
     if (m.t === 'beat') beat = m.n
     else if (m.t === 'state') set({ status: m.status, values: m.values })
     else if (m.t === 'delta')
@@ -216,9 +221,7 @@ function open() {
     else if (m.t === 'support') set({ support: m.support })
     else if (m.t === 'log')
       set({
-        log: [m.entry, ...store.log.filter((l) => l.id !== m.entry.id)].toSorted(
-          (a, b) => b.id - a.id,
-        ),
+        log: [m.entry, ...store.log.filter((l) => l.id !== m.entry.id)].sort((a, b) => b.id - a.id),
       })
     else {
       const c = calls.get(m.id)

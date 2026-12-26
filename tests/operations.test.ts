@@ -212,6 +212,13 @@ test('찌그러져요: 게인을 내리고 페이더로 크기를 맞춘다', as
     ['/headamp/006/gain', near(22)],
     ['/ch/07/mix/fader', near(3)],
   ])
+  // 찌그러지는 동안에는 사람도 그 입력을 더 올릴 수 없고, 다른 채널은 된다
+  const gain = async (n: string) => {
+    const address = `/headamp/${n}/gain`
+    return pc.call('change', [{ address, value: Number(sim.get(address)) + 1 }])
+  }
+  expect((await gain('006')).value.text).toContain('찌그러지고')
+  expect((await gain('002')).value.ok).toBe(true)
 })
 
 test('하울링: 조금 전에 올린 것을 먼저 내리고, 울리는 주파수만 깎는 카드도 준다', async () => {
