@@ -61,6 +61,8 @@ function initialValues() {
       put(`/config/routing/${bank}/${i * 8 + 1}-${i * 8 + 8}`, b),
     )
   put(`${headamp(0)}/phantom`, true)
+  // 1–6 은 버스 1–6, 7·8 은 메인
+  ;[4, 5, 6, 7, 8, 9, 1, 2].forEach((src, i) => put(`/outputs/main/0${i + 1}/src`, src))
   return values
 }
 

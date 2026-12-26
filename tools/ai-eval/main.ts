@@ -12,7 +12,7 @@ import {
   type StripInfo,
 } from '../../packages/shared/mixer.ts'
 import { startSim } from '../x32-sim/sim.ts'
-import { CASES, type Want } from './cases.ts'
+import { CASES, CHURCH, type Want } from './cases.ts'
 
 const [provider, model, priceIn = '15', priceOut = '75'] = process.argv.slice(2)
 const key = process.env.SORIJIGI_AI_KEY
@@ -29,7 +29,9 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 function matches(item: ChatItem, want: Want[]): boolean {
   return want.some((w) => {
     if (w === 'ask') return !!item.choices
-    if (w === 'tell') return item.role === 'ai' && !item.choices && !item.proposal
+    const told = item.role === 'ai' && !item.choices && !item.proposal
+    if (w === 'tell') return told
+    if ('says' in w) return told && w.says.test(item.text)
     return !!item.proposal?.options.some((o) =>
       o.items.some((i) => {
         if (!w.move.test(i.address)) return false
@@ -84,6 +86,7 @@ for (let n = 0; n < CASES.length; n++) {
     alerts: () => analysis.alerts(['bus/16']),
     strips: () => [cast],
     limits: () => DEFAULT_LIMITS,
+    church: () => CHURCH,
     secret: { seal: (t) => t, open: (t) => t },
     onChat: () => {},
   })

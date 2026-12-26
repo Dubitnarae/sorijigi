@@ -224,6 +224,12 @@ function Item({ i, last, precise, ai, learn, onGuide }: ItemProps) {
               {p.by && ` · ${p.by}`}
             </p>
           )}
+          {p.check && (
+            <p className={p.check.bad ? 'warn' : 'dim'}>
+              적용하고 다시 재 보니 — {p.check.text}
+              {!p.check.bad && ' (말과 음악에 따라 달라지니 귀로도 확인하세요)'}
+            </p>
+          )}
           {(p.status === 'applied' || p.status === 'half') && !support && (
             <Result id={i.id} p={p} rule={rule} precise={precise} askAi={ai && !rule} />
           )}
@@ -243,8 +249,19 @@ function Item({ i, last, precise, ai, learn, onGuide }: ItemProps) {
 
 const SLOW_MS = 10_000
 
+/** 기다린 시간. 멈춘 것이 아니라는 것을 보인다. 화면 읽기 프로그램이 초마다 읽지 않게 숨긴다 */
+function Waited() {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const start = Date.now()
+    const timer = setInterval(() => setSeconds(Math.round((Date.now() - start) / 1000)), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return <span aria-hidden="true"> {seconds}초</span>
+}
+
 export function Chat({ shown, onSettings }: { shown: boolean; onSettings: () => void }) {
-  const { items, busy, spent } = useStore((s) => s.chat)
+  const { items, busy, step, spent } = useStore((s) => s.chat)
   const ai = useStore((s) => s.shared.ai)
   const [text, setText] = useState('')
   const [careful, setCareful] = useState(false)
@@ -336,7 +353,8 @@ export function Chat({ shown, onSettings }: { shown: boolean; onSettings: () => 
         {busy && (
           <li className="say ai">
             <p>
-              살펴보는 중…
+              {step ?? '살펴보는 중'}…
+              <Waited />
               {slow && ' 급하면 아래 빠른 버튼을 누르세요. AI를 기다리지 않아도 됩니다.'}
             </p>
             {!support && <button onClick={() => tryCall(api.stopAi())}>멈추기</button>}

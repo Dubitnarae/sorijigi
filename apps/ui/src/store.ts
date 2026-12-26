@@ -74,6 +74,7 @@ let store: Store = {
     slots: [],
     strips: [],
     limits: DEFAULT_LIMITS,
+    church: { gear: '', symptoms: [] },
     ai: { fast: null, precise: null, backups: [], monthlyLimit: 0, hideNames: false, note: '' },
     aiKeys: [],
     checks: {},

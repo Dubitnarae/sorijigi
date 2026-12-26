@@ -8,7 +8,9 @@ import {
   headampOf,
   membersOf,
   mutedBy,
+  socketsOf,
   two,
+  type Outcome as Felt,
   type Alert,
   type Proposal,
   type ProposalOption,
@@ -138,6 +140,15 @@ const level = (c: Context, id: string, seconds = 5) => {
     }
   )
 }
+/** 그 줄에 끼운 장치(하울링을 잡는 그래픽 EQ 등). 안쪽 값은 이 프로그램이 읽지 못한다 */
+const inserted = (values: Values, id: string) =>
+  values[`/${id}/insert/on`] === true &&
+  values[`/${id}/insert/sel`] !== 'OFF' &&
+  `끼운 장치 ${values[`/${id}/insert/sel`]}`
+const phantom = (values: Values, id: string) => {
+  const h = id.startsWith('ch') ? headampOf(values, Number(id.slice(3))) : undefined
+  return h !== undefined && values[`${headamp(h)}/phantom`] === true && '마이크 전원(48V) 켜짐'
+}
 const json = (v: unknown): Outcome => ({ text: JSON.stringify(v) })
 
 /** 질문마다 함께 보내는 지금 상태. 도구를 부르는 횟수를 줄인다 */
@@ -149,6 +160,9 @@ export function overview(c: Context) {
     main: {
       on: c.values['/main/st/mix/on'],
       fader_dB: round(c.values['/main/st/mix/fader'] ?? 0),
+      wiring: [socketsOf(c.values, 'main/st'), inserted(c.values, 'main/st')]
+        .filter(Boolean)
+        .join(' | '),
       ...level(c, 'main/1'),
     },
     alerts: c.alerts.map((a) => (a.ch ? `ch/${two(a.ch)}: ${a.text}` : a.text)),
@@ -173,6 +187,9 @@ export function overview(c: Context) {
       return [
         s.id,
         s.name,
+        socketsOf(c.values, s.id),
+        phantom(c.values, s.id),
+        inserted(c.values, s.id),
         `fader ${round(c.values[`${mix}/fader`] ?? 0)}`,
         members && members.length && `묶인 것 ${members.join(' ')}`,
         l && (l.no_signal ? '무신호' : `peak ${l.peak_dBFS} avg ${l.average_dBFS}`),
@@ -205,7 +222,11 @@ function settings(c: Context, id: string, sends: boolean) {
 const fixed = (c: Context, id: string) => {
   const say = (leaf: string) => (c.values[`/${id}/${leaf}`] === false ? '꺼짐' : '켜짐')
   return {
-    '잡음 막기(게이트)': say('gate/on'),
+    '잡음 막기(게이트)':
+      say('gate/on') +
+      (c.values[`/${id}/gate/on`]
+        ? `, 기준 ${round(c.values[`/${id}/gate/thr`])} dB(이보다 작은 소리는 줄어듦)`
+        : ''),
     '소리 눌러 주기(컴프레서)': say('dyn/on'),
     '메인으로 보내기': say('mix/st'),
   }
@@ -576,6 +597,14 @@ export async function runTool(call: Call, c: Context): Promise<Outcome> {
   return tool.run(call.input as Record<string, unknown>, c)
 }
 
+export const FELT: Record<Felt, string> = {
+  better: '좋아졌다고 함',
+  more: '조금 나아졌지만 모자란다고 함',
+  same: '그대로라고 함',
+  worse: '더 나빠졌다고 함',
+}
+export const movesText = (items: ProposalOption['items']) =>
+  items.map((x) => `${x.address} ${round(x.from)} → ${round(x.to)}`).join(', ')
 /** 대화 기록에 남길 제안 한 줄 */
 export function proposalText(p: Proposal): string {
   const status = {
@@ -585,20 +614,17 @@ export function proposalText(p: Proposal): string {
     rejected: '거절함',
     expired: '만료됨',
   }[p.status]
-  const result =
-    p.outcome &&
-    {
-      better: ', 좋아졌다고 함',
-      more: ', 조금 나아졌지만 모자란다고 함',
-      same: ', 그대로라고 함',
-      worse: ', 더 나빠졌다고 함',
-    }[p.outcome]
+  const result = [
+    status,
+    p.outcome && FELT[p.outcome],
+    p.check && `적용 뒤 다시 재 보니: ${p.check.text}`,
+  ]
+    .filter(Boolean)
+    .join(', ')
   return p.options
     .map((o, i) => {
-      const what = o.items.map((x) => `${x.address} ${round(x.from)} → ${round(x.to)}`).join(', ')
-      const mark =
-        p.chosen === undefined || p.chosen === i ? `${status}${result ?? ''}` : '고르지 않음'
-      return `[제안 카드: ${o.title} (${what}) — ${mark}]`
+      const mark = p.chosen === undefined || p.chosen === i ? result : '고르지 않음'
+      return `[제안 카드: ${o.title} (${movesText(o.items)}) — ${mark}]`
     })
     .join('\n')
 }

@@ -136,6 +136,12 @@ test('설정 내보내기·가져오기: 잘못된 파일이면 아무것도 바
   const after = JSON.parse((await call('exportAll')).value)
   expect(after.limits.fader).toEqual([4, 2])
   expect(after.strips).toHaveLength(1)
+  // 장비만 든 파일은 채널 맵을 그대로 둔다
+  const church = { gear: '앰프 따로', symptoms: [{ say: '조용해요', todo: '전원 확인' }] }
+  const only = JSON.stringify({ app: 'sorijigi', church })
+  expect((await call('importAll', only)).error).toBeUndefined()
+  const now = JSON.parse((await call('exportAll')).value)
+  expect(now).toEqual({ ...after, church })
   other.limits.fader = [99, 2]
   expect((await call('saveLimits', other.limits)).error).toContain('20 dB')
   other.limits.fader = [2, 4]

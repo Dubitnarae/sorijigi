@@ -1,11 +1,16 @@
 // 사람이 정하는 설정: 채널 맵, 안전 한도, 예배 시간표, 프리셋. 밖에서 온 값은 여기서 검사한 뒤에만 저장한다.
 import {
   busPair,
+  CHURCH_SYMPTOMS_MAX,
   DEFAULT_LIMITS,
+  GEAR_MAX,
   headampUsers,
   membersOf,
+  SAY_MAX,
   SCOPES,
+  TODO_MAX,
   two,
+  type Church,
   type Limits,
   type Preset,
   type Scope,
@@ -49,6 +54,23 @@ function checkLimits(limits: Limits): Limits {
   return out
 }
 
+const NO_CHURCH: Church = { gear: '', symptoms: [] }
+function checkChurch(c: Church): Church {
+  const list = c?.symptoms
+  if (typeof c?.gear !== 'string' || !Array.isArray(list) || list.length > CHURCH_SYMPTOMS_MAX)
+    throw new Error(`증상 사전은 ${CHURCH_SYMPTOMS_MAX}개까지 적을 수 있습니다.`)
+  const text = (v: unknown, max: number) =>
+    String(v ?? '')
+      .trim()
+      .slice(0, max)
+  const symptoms = list
+    .map((s) => ({ say: text(s?.say, SAY_MAX), todo: text(s?.todo, TODO_MAX) }))
+    .filter((s) => s.say || s.todo)
+  if (!symptoms.every((s) => s.say && s.todo))
+    throw new Error('증상 사전은 증상과 할 일을 모두 적어 주세요.')
+  return { gear: text(c.gear, GEAR_MAX), symptoms }
+}
+
 function checkSlots(slots: Slot[]): Slot[] {
   if (!Array.isArray(slots) || slots.length > 50) throw new Error('시간표가 맞지 않습니다.')
   return slots.map((s) => {
@@ -87,9 +109,11 @@ export function config({ sql, getSetting, setSetting }: Db) {
   let strips: StripInfo[] = []
   let guarded: string[] = []
   let slots: Slot[] = []
+  let church = NO_CHURCH
   const load = () => {
     limits = JSON.parse(getSetting('limits') ?? 'null') ?? DEFAULT_LIMITS
     slots = JSON.parse(getSetting('slots') ?? '[]')
+    church = JSON.parse(getSetting('church') ?? 'null') ?? NO_CHURCH
     strips = sql
       .prepare('SELECT * FROM strips ORDER BY id')
       .all()
@@ -111,6 +135,11 @@ export function config({ sql, getSetting, setSetting }: Db) {
     limits: () => limits,
     strips: () => strips,
     slots: () => slots,
+    church: () => church,
+    saveChurch(next: Church) {
+      setSetting('church', JSON.stringify(checkChurch(next)))
+      load()
+    },
     saveSlots(next: Slot[]) {
       setSetting('slots', JSON.stringify(checkSlots(next)))
       load()
@@ -159,7 +188,7 @@ export function config({ sql, getSetting, setSetting }: Db) {
         .all()
         .map((p) => ({ ...p, data: JSON.parse(String(p.data)) }))
       return JSON.stringify(
-        { app: 'sorijigi', version: 1, limits, strips, slots, presets },
+        { app: 'sorijigi', version: 1, limits, strips, slots, church, presets },
         null,
         2,
       )
@@ -171,18 +200,22 @@ export function config({ sql, getSetting, setSetting }: Db) {
       } catch {
         data = undefined
       }
-      if (data?.app !== 'sorijigi' || !Array.isArray(data.strips))
+      if (data?.app !== 'sorijigi' || !(Array.isArray(data.strips) || data.church))
         throw new Error('소리지기 설정 파일이 아닙니다.')
       // 하나라도 잘못되면 아무것도 바꾸지 않도록 먼저 모두 검사한다
       const nextLimits = data.limits && checkLimits(data.limits)
-      const nextStrips: StripInfo[] = data.strips.map(checkStrip)
-      // 옛 파일에는 시간표와 프리셋이, 채널 맵만 만든 파일에는 한도도 없다. 그때는 지금 것을 그대로 둔다
+      const nextStrips: StripInfo[] | undefined = data.strips?.map(checkStrip)
+      // 옛 파일에는 시간표와 프리셋이, 채널 맵이나 장비만 만든 파일에는 나머지가 없다. 그때는 지금 것을 그대로 둔다
       const nextSlots = data.slots && checkSlots(data.slots)
+      const nextChurch = data.church && checkChurch(data.church)
       const nextPresets: SavedPreset[] | undefined = data.presets?.map(checkPreset)
       sql.exec('BEGIN')
       try {
-        sql.exec('DELETE FROM strips')
-        nextStrips.forEach(store)
+        if (nextStrips) {
+          sql.exec('DELETE FROM strips')
+          nextStrips.forEach(store)
+        }
+        if (nextChurch) setSetting('church', JSON.stringify(nextChurch))
         if (nextLimits) setSetting('limits', JSON.stringify(nextLimits))
         if (nextSlots) setSetting('slots', JSON.stringify(nextSlots))
         if (nextPresets) {

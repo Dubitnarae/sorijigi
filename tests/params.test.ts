@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { headampOf, type Values } from '../packages/shared/mixer.ts'
+import { headampOf, socketsOf, type Values } from '../packages/shared/mixer.ts'
 import * as p from '../apps/desktop/src/mixer/params.ts'
 
 const read = (line: string) => Object.fromEntries(p.parseNode(line)!.values)
@@ -101,4 +101,17 @@ test('헤드앰프: 라우팅에 따라 본체·스테이지박스·사용자 �
     undefined,
   ])
   expect(headampOf({ ...v, '/config/routing/routswitch': 'PLAY' }, 1)).toBe(80)
+  const out = { '/outputs/main/03/src': 6, '/outputs/main/07/src': 1, '/outputs/main/08/src': 2 }
+  const all = { ...v, ...out, '/outputs/main/11/src': 14, '/outputs/aux/05/src': 14, '/outputs/aux/01/src': 20 } // prettier-ignore
+  const ids = ['ch/01', 'ch/02', 'ch/05', 'main/st', 'bus/03', 'bus/11', 'mtx/01', 'bus/04']
+  expect(ids.map((id) => socketsOf(all, id))).toEqual([
+    '본체 입력 1',
+    '무대 박스(AES50 A) 입력 2',
+    '',
+    '출력 7·출력 8',
+    '출력 3',
+    'AUX 출력 5',
+    'AUX 출력 1',
+    '',
+  ])
 })

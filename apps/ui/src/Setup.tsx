@@ -10,6 +10,7 @@ import {
 } from '../../../packages/shared/mixer.ts'
 import { About } from './About.tsx'
 import { AiSetup } from './AiSetup.tsx'
+import { ChurchForm } from './Church.tsx'
 import { Remote } from './Remote.tsx'
 import { Schedule } from './Service.tsx'
 import { Support } from './Support.tsx'
@@ -233,10 +234,10 @@ function Contact() {
 /** 파일로 바꾸면 무엇이 몇 개가 되는지. 파일에 없는 것은 그대로 둔다 */
 function inFile(json: string) {
   try {
-    const { strips, slots, presets } = JSON.parse(json)
+    const { strips, slots, presets, church } = JSON.parse(json)
     const count = (what: string, list: unknown) =>
       `${what} ${Array.isArray(list) ? `${list.length}개로 바뀜` : '그대로'}`
-    return `\n${[count('채널 맵', strips), count('시간표', slots), count('프리셋', presets)].join(' · ')}`
+    return `\n${[count('채널 맵', strips), count('시간표', slots), count('프리셋', presets), `장비와 증상 사전 ${church ? '바뀜' : '그대로'}`].join(' · ')}`
   } catch {
     return '' // 깨진 파일은 서버가 이유를 알려 준다
   }
@@ -249,8 +250,8 @@ function Backup() {
     <section className="card">
       <h3>설정 백업</h3>
       <p className="dim">
-        채널 맵, 한도, 예배 시간표, 프리셋을 파일 하나로 저장하고 다시 불러옵니다. 불러오기는 방송실
-        PC에서만 됩니다.
+        채널 맵, 한도, 예배 시간표, 프리셋, 우리 교회 장비와 증상을 파일 하나로 저장하고 다시
+        불러옵니다. 불러오기는 방송실 PC에서만 됩니다.
       </p>
       <button
         onClick={async () => {
@@ -273,12 +274,7 @@ function Backup() {
               e.target.value = ''
               if (!file) return
               const json = await file.text()
-              if (
-                !(await ask(
-                  `지금 채널 맵·한도·시간표·프리셋을 파일 내용으로 바꿉니다.${inFile(json)}`,
-                ))
-              )
-                return
+              if (!(await ask(`지금 설정을 파일에 든 내용으로 바꿉니다.${inFile(json)}`))) return
               await api.importAll(json).then(
                 () => toast('가져왔습니다.'),
                 (err: Error) => toast(err.message),
@@ -337,6 +333,7 @@ export function Settings({ connect }: { connect: React.ReactNode }) {
     <div className="page two">
       <div>
         <AiSetup />
+        <ChurchForm />
         <LimitsForm />
       </div>
       <div>

@@ -191,6 +191,7 @@ test('신고자는 보기와 신고만 할 수 있다', async () => {
     ['ask', '안녕', false],
     ['connect', '127.0.0.1'],
     ['saveLimits', {}],
+    ['saveChurch', { gear: 'x', symptoms: [] }],
     ['exportAll'],
     ['savePin', 'admin', '999999'],
     ['setRemote', false],

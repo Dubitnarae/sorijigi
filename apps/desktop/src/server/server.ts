@@ -163,6 +163,8 @@ export type Options = {
   ieum?: IeumPlace
   /** 시험용 가짜 AI 서버 */
   aiURL?: string
+  /** 적용한 뒤 소리를 다시 재기까지. 시험에서만 줄인다 */
+  recheckMs?: number
 }
 
 export async function startServer({
@@ -184,6 +186,7 @@ export async function startServer({
   openTunnel,
   ieum,
   aiURL,
+  recheckMs,
 }: Options) {
   let client: X32Client | undefined
   let newStatus: MixerStatus | undefined
@@ -240,8 +243,10 @@ export async function startServer({
     alerts: () => alerts,
     strips: settings.strips,
     limits: settings.limits,
+    church: settings.church,
     secret,
     baseURL: aiURL,
+    recheckMs,
     onChat: () => (newChat = true),
   })
 
@@ -310,6 +315,7 @@ export async function startServer({
     ...s,
     strips: s.strips.map((x) => ({ ...x, place: '', memo: '' })),
     ai: { ...s.ai, note: '' },
+    church: { gear: '', symptoms: [] },
     checks: {},
     notes: { note: '', next: '' },
     lastNext: null,
@@ -748,6 +754,7 @@ export async function startServer({
       slots: settings.slots(),
       strips: settings.strips(),
       limits: settings.limits(),
+      church: settings.church(),
       ai: assistant.settings(),
       aiKeys: assistant.keys(),
       checks: items,
@@ -1079,6 +1086,11 @@ export async function startServer({
     saveLimits(who, limits) {
       adminOnly(who)
       settings.saveLimits(limits)
+      broadcast({ t: 'shared', shared: shared() })
+    },
+    saveChurch(who, church) {
+      adminOnly(who)
+      settings.saveChurch(church)
       broadcast({ t: 'shared', shared: shared() })
     },
     exportAll(who) {

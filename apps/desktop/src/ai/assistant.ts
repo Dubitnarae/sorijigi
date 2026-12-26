@@ -9,9 +9,11 @@ import {
   type ChangeResult,
   type Chat,
   type ChatItem,
+  type Church,
   type Limits,
   type Outcome as Felt,
   type Proposal,
+  type ProposalOption,
   PLACES,
   quickText,
   SUPPORT_NAME,
@@ -32,6 +34,7 @@ import type { X32Client } from '../mixer/client.ts'
 import type { Analysis } from '../state/analysis.ts'
 import { diagnose } from './diagnose.ts'
 import { systemPrompt } from './prompt.ts'
+import { compare, listen, metersOf, RECHECK_MS, type Heard } from './recheck.ts'
 import {
   ADAPTERS,
   AiError,
@@ -44,6 +47,8 @@ import {
   type Result,
 } from './providers.ts'
 import {
+  FELT,
+  movesText,
   naming,
   numbering,
   overview,
@@ -69,6 +74,18 @@ const NO_AI: AiSettings = {
 }
 const NOTE_MAX = 1000
 const HISTORY_MS = 6 * 3600_000
+/** AI 에게 알려 줄 지난 결과. 마이크나 사람이 바뀌면 옛 결과는 맞지 않는다 */
+const PAST = 20
+const PAST_MS = 180 * 24 * 3600_000
+const LOOKING = '질문과 지금 믹서 상태를 살펴보는 중'
+const READ: Record<string, string> = {
+  get_overview: '믹서 상태',
+  get_channels: '채널 설정',
+  get_meter_summary: '소리 크기',
+  get_spectrum_summary: '주파수 분석',
+  get_recent_changes: '최근에 바꾼 것',
+  get_feedback_alerts: '하울링 의심 주파수',
+}
 // 답하지 못한 모델은 1분 쉬고, 이어서 실패하면 2, 4, 8… 분으로 늘린다(하루 한도에 걸린 경우)
 const REST_MS = 60_000
 const REST_MAX_MS = 3600_000
@@ -79,6 +96,8 @@ const slotKey = (s: AiSlot) => `${s.provider}/${s.model}`
 
 /** 키를 저장할 때 잠그고 쓸 때 푼다(Electron safeStorage) */
 export type Secret = { seal: (text: string) => string; open: (sealed: string) => string }
+/** 사람이 알려 준 결과 하나. say 는 그때의 질문 */
+type Past = { say: string; title: string; items: ProposalOption['items']; outcome: Felt }
 type Deps = {
   /** 대화 */
   db: Db
@@ -91,9 +110,12 @@ type Deps = {
   alerts: () => Alert[]
   strips: () => StripInfo[]
   limits: () => Limits
+  church: () => Church
   secret: Secret
   /** 시험용 가짜 서버 주소 */
   baseURL?: string
+  /** 적용한 뒤 다시 재기까지. 시험에서만 줄인다 */
+  recheckMs?: number
   onChat: () => void
 }
 
@@ -121,6 +143,7 @@ export class Assistant {
   #lastId: number
   #closed = false
   #running: AbortController | undefined
+  #step: string | undefined
   /** 잠시 쉬는 모델 */
   #resting = new Map<string, { fails: number; until: number; why: unknown }>()
   /** 지금 적용하고 있는 카드. 두 번 누르거나, 우리가 쓴 값 때문에 만료되지 않게 한다 */
@@ -144,7 +167,12 @@ export class Assistant {
   settings = () => this.#settings
   keys = () =>
     (Object.keys(PROVIDERS) as Provider[]).filter((p) => this.#d.appDb.getSetting(`aiKey.${p}`))
-  chat = (): Chat => ({ items: this.#items, busy: !!this.#running, spent: this.#spent() })
+  chat = (): Chat => ({
+    items: this.#items,
+    busy: !!this.#running,
+    step: this.#step,
+    spent: this.#spent(),
+  })
 
   save(s: AiSettings) {
     if (typeof s?.monthlyLimit !== 'number' || !(s.monthlyLimit >= 0 && s.monthlyLimit <= 10_000))
@@ -357,7 +385,12 @@ export class Assistant {
     this.#add({ role: 'user', who: who.name, text })
     // 다음 모델에 물을 때 그사이 누른 빠른 버튼의 글이 질문 뒤에 끼지 않게 지금 것을 쓴다
     const talk = this.#items
-    return this.#chain(slot, (s) => this.#answer(who, s, talk, running.signal, net), running.signal)
+    let tries = 0
+    const answer = (s: AiSlot) => {
+      this.#tell(tries++ ? `다른 AI 모델(${s.model})에 다시 묻는 중` : LOOKING)
+      return this.#answer(who, s, talk, running.signal, net)
+    }
+    return this.#chain(slot, answer, running.signal)
       .catch((e) =>
         this.#add({
           role: 'note',
@@ -369,8 +402,14 @@ export class Assistant {
       )
       .finally(() => {
         this.#running = undefined
+        this.#step = undefined
         if (!this.#closed) this.#d.onChat()
       })
+  }
+
+  #tell(step: string) {
+    this.#step = step
+    if (!this.#closed) this.#d.onChat()
   }
 
   /** AI 없이 진단한다. 인터넷이 끊겼거나 AI 가 답하는 중이어도 된다 */
@@ -465,14 +504,23 @@ export class Assistant {
     const hide = this.#settings.hideNames || isFree(slot)
     const { model } = slot
     const c = this.#context(who, hide)
+    const { clean, asNumbers } = this.#hider(hide ? c.real : undefined)
+    const { gear, symptoms } = this.#d.church()
     const next = this.#start(slot, {
       system: systemPrompt({
         service: this.#d.engine.service,
         limits: this.#d.limits(),
         strips: usedStrips(c.real, c.strips, c.hideNames),
         note: c.hideNames ? '' : this.#settings.note,
+        // 장비와 증상 사전은 무료 AI 에도 보낸다(사용자 결정). 채널 이름만 번호로 바꾼다
+        gear: asNumbers(gear),
+        ours: symptoms.map((s) => ({ say: asNumbers(s.say), todo: asNumbers(s.todo) })),
+        past: this.#past().map(
+          ({ at, say, title, items, outcome }) =>
+            `${new Date(at).toLocaleDateString('sv')} "${asNumbers(say)}" → ${clean(title)} (${movesText(items)}): ${FELT[outcome]}`,
+        ),
       }),
-      history: this.#history(talk, JSON.stringify(overview(c)), hide ? c.real : undefined),
+      history: this.#history(talk, JSON.stringify(overview(c)), clean, asNumbers),
       tools: TOOLS,
       signal,
       net,
@@ -496,13 +544,18 @@ export class Assistant {
           return this.#add({ role: 'ai', text: out.question, choices: out.choices, model })
         results.push({ id: call.id, name: call.name, text: out.text, error: out.error === true })
       }
+      const read = [...new Set(r.calls.flatMap((x) => READ[x.name] ?? []))]
+      this.#tell(
+        read.length
+          ? `읽은 것(${read.join('·')})을 보고 생각하는 중`
+          : '안전 규칙에 맞게 답을 고치는 중',
+      )
     }
     throw new AiError('AI가 답을 정리하지 못했습니다. 조금 더 자세히 물어봐 주세요.')
   }
 
-  // shortcut: 오래된 대화는 요약하지 않고 뺀다. 앞 이야기를 잊는 일이 잦으면 요약을 붙인다
-  /** secret 을 주면 프로그램과 AI 가 쓴 글에서는 채널 이름을 지우고, 사람이 쓴 질문에서는 번호로 바꾼다 */
-  #history(items: ChatItem[], state: string, secret?: Values) {
+  /** secret 을 주면 clean 은 채널 이름을 지우고(프로그램과 AI 가 쓴 글), asNumbers 는 번호로 바꾼다(사람이 쓴 글) */
+  #hider(secret?: Values) {
     const names = secret
       ? [
           ...this.#d.strips().map((s) => s.name),
@@ -515,6 +568,16 @@ export class Assistant {
       : []
     const clean = (text: string) => names.reduce((t, n) => t.replaceAll(n, ''), text)
     const asNumbers = secret ? numbering(secret, this.#d.strips()) : (text: string) => text
+    return { clean, asNumbers }
+  }
+
+  // shortcut: 오래된 대화는 요약하지 않고 뺀다. 앞 이야기를 잊는 일이 잦으면 요약을 붙인다
+  #history(
+    items: ChatItem[],
+    state: string,
+    clean: (text: string) => string,
+    asNumbers: (text: string) => string,
+  ) {
     const talk = items.filter((i) => i.role !== 'note')
     const asked = talk.flatMap((i, n) => (i.role === 'user' ? [n] : []))
     // 지난주 대화를 오늘 일로 알고 답하지 않게 한다. 지금 질문은 늘 보낸다
@@ -561,6 +624,14 @@ export class Assistant {
     const o = this.#open(id).options[option]
     if (!o || (half && !o.canHalve)) throw new Error('고를 수 없는 선택지입니다.')
     this.#applying.add(id)
+    const values = this.#context(who, false).values
+    const before = listen(
+      this.#d.analysis(),
+      metersOf(
+        values,
+        o.items.map((i) => i.address),
+      ),
+    )
     try {
       const r = await this.#d.engine.apply({
         who,
@@ -573,18 +644,35 @@ export class Assistant {
         expected: new Map(o.items.map((i) => [i.address, i.from])),
         confirmed,
       })
-      if (r.ok)
+      if (r.ok) {
         this.#update(id, {
           status: half ? 'half' : 'applied',
           chosen: option,
           by: who.name,
           log: r.entry?.id,
         })
+        if (r.entry) this.#recheck(id, r.entry.id, values, before)
+      }
       return r
     } finally {
       this.#applying.delete(id)
       this.changed(Object.fromEntries(this.#d.client()?.values ?? []))
     }
+  }
+
+  /** 몇 초 뒤 소리를 다시 재서 카드에 적는다. 사람은 버튼을 누르고 나면 미터를 보지 않는다 */
+  #recheck(id: number, log: number, values: Values, before: Heard) {
+    const look = () => {
+      if (this.#closed || !this.#items.some((i) => i.id === id)) return
+      const undone = this.#d.db.sql.prepare('SELECT undone FROM change_log WHERE id = ?').get(log)
+      if (undone?.undone) return
+      const after = listen(
+        this.#d.analysis(),
+        before.levels.map(([m]) => m),
+      )
+      this.#update(id, { check: compare(values, before, after) })
+    }
+    setTimeout(look, this.#d.recheckMs ?? RECHECK_MS).unref()
   }
 
   reject(who: Who, id: number) {
@@ -595,11 +683,36 @@ export class Assistant {
 
   saveOutcome(who: Who, id: number, outcome: Felt) {
     needRole(who)
-    const p = this.#items.find((i) => i.id === id)?.proposal
+    const n = this.#items.findIndex((i) => i.id === id)
+    const p = this.#items[n]?.proposal
     if (!p?.log || !['better', 'more', 'same', 'worse'].includes(outcome))
       throw new Error('적용한 제안이 아닙니다.')
     this.#update(id, { outcome })
+    const { title, items } = p.options[p.chosen!]
+    const past: Past = {
+      say: this.#items.slice(0, n).findLast((i) => i.role === 'user')?.text ?? '',
+      title,
+      items: items.map((i) => ({
+        ...i,
+        to: p.status === 'half' ? halfway(i.address, i.from, i.to) : i.to,
+      })),
+      outcome,
+    }
+    // 새 대화를 시작하면 대화는 지워지므로 따로 남긴다
+    try {
+      this.#d.db.sql
+        .prepare('INSERT OR REPLACE INTO outcomes (log, at, data) VALUES (?, ?, ?)')
+        .run(p.log, Date.now(), JSON.stringify(past))
+    } catch (e) {
+      this.#d.log('save-fail', { error: String(e) })
+    }
   }
+  /** 사람이 알려 준 지난 결과, 최근 것부터 */
+  #past = (): (Past & { at: number })[] =>
+    this.#d.db.sql
+      .prepare('SELECT at, data FROM outcomes WHERE at > ? ORDER BY at DESC LIMIT ?')
+      .all(Date.now() - PAST_MS, PAST)
+      .map((r) => ({ ...JSON.parse(String(r.data)), at: r.at }))
 
   /** 믹서 값이 바뀌었을 때: 그 값을 바탕으로 한 카드는 다시 확인해야 한다 */
   changed(values: Values) {

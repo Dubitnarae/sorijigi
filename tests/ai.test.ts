@@ -52,6 +52,7 @@ const boot = async () => {
       open: (t) => [...t].toReversed().join(''),
     },
     aiURL: ai.url,
+    recheckMs: 50,
   })
   const ws = new WebSocket(server.url.replace('http', 'ws'), { origin: server.url })
   const waiting = new Map<number, (m: { value?: unknown; error?: string }) => void>()
@@ -298,7 +299,7 @@ test('게이트·압축·메인 보내기를 참고로 알려 주고, 6시간 �
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 7 * 3600_000)
   await ask('오늘 첫 질문')
   vi.restoreAllMocks()
-  const sent = JSON.stringify(ai.requests.at(-1))
+  const sent = JSON.stringify(ai.requests.at(-1)!.body.messages)
   expect(sent).toContain('오늘 첫 질문')
   expect(sent).not.toContain('말끝이')
 })
@@ -697,6 +698,118 @@ test('변경 요약을 AI 가 다시 쓰되, 모아 둔 사실은 남기고 이�
   brain = () => ({ status: 500 })
   expect((await call('makeHandover', true)).error).toContain('서버가 바쁩니다')
   expect((await call('handover')).value.ai).toBe('보컬을 조금 올렸습니다.')
+})
+
+test('적용하고 조금 뒤 소리를 다시 재서 카드에 적고, 되돌렸으면 적지 않는다', async () => {
+  await use()
+  // 미터가 쌓여야 잴 수 있다
+  await new Promise((r) => setTimeout(r, 200))
+  const { id } = await ask()
+  await call('applyProposal', id, 0, false)
+  await vi.waitFor(() => expect(last().proposal!.check?.text).toContain('메인'))
+  brain = () => ({ text: '네' })
+  await ask('어때요?')
+  expect(JSON.stringify(ai.requests.at(-1)!.body.messages)).toContain('다시 재 보니')
+  brain = () => card([{ address: VOCAL, value: '0' }], [], '보컬 1번 내리기')
+  const again = await ask()
+  await call('applyProposal', again.id, 0, false)
+  await call('undo', last().proposal!.log)
+  await new Promise((r) => setTimeout(r, 200))
+  expect(last().proposal!.check).toBeUndefined()
+})
+
+test('알려 준 결과는 새 대화와 재시작 뒤에도 AI 가 보고, 무료 AI 에는 이름 없이 간다', async () => {
+  const strip = { id: 'ch/04', kind: '보컬', grp: '', place: '', memo: '', protected: false }
+  await call('saveStrip', { ...strip, name: '김철수' })
+  await use()
+  brain = () => card(up2, [], '김철수 올리기')
+  const { id } = await ask('김철수가 안 들려요')
+  await call('applyProposal', id, 0, true)
+  await call('saveOutcome', id, 'more')
+  await call('saveOutcome', id, 'better')
+  await call('newChat')
+  server.close()
+  await boot()
+  brain = () => ({ text: '네' })
+  await ask('다시 안 들려요')
+  const past = () => ai.requests.at(-1)!.body
+  // 절반만 적용한 값과 마지막에 알려 준 결과 하나만
+  expect(past().system).toMatch(
+    /김철수가 안 들려요.*김철수 올리기 \(\/ch\/04\/mix\/fader 0 → 1\): 좋아졌/,
+  )
+  expect(past().system).not.toContain('모자란다고')
+  await use('gemini', { fast: { provider: 'gemini', model: 'gemini-x', price: FREE } })
+  await ask('또 안 들려요')
+  const sent = JSON.stringify(past())
+  expect(sent).toContain('좋아졌다고 함')
+  expect(sent).toContain('채널 4가 안 들려요')
+  expect(sent).not.toContain('김철수')
+})
+
+test('장비와 증상 사전은 무료 AI 에도 가되 채널 이름은 번호로 바뀐다', async () => {
+  const strip = { id: 'ch/04', kind: '보컬', grp: '', place: '', memo: '', protected: false }
+  await call('saveStrip', { ...strip, name: '김철수' })
+  const church = {
+    gear: '메인은 앰프가 따로 있음. 김철수는 무선',
+    symptoms: [{ say: '유아실이 조용해요', todo: '벽의 손잡이 확인' }],
+  }
+  expect((await call('saveChurch', church)).error).toBeUndefined()
+  expect(shared.church).toEqual(church)
+  const wrong = { ...church, symptoms: [{ say: '증상만', todo: ' ' }] }
+  expect((await call('saveChurch', wrong)).error).toContain('모두 적어')
+  expect((await call('saveChurch', { gear: 1, symptoms: null })).error).toBeTruthy()
+  expect(shared.church).toEqual(church)
+  await use('gemini', { fast: { provider: 'gemini', model: 'gemini-x', price: FREE } })
+  brain = () => ({ text: '네' })
+  await ask('안녕하세요')
+  const sent = JSON.stringify(ai.requests.at(-1)!.body)
+  expect(sent).toContain('앰프가 따로 있음. 채널 4는 무선')
+  expect(sent).toContain('유아실이 조용해요 → 벽의 손잡이 확인')
+})
+
+test('꽂힌 구멍·끼운 장치·마이크 전원·게이트 기준을 알려 준다', async () => {
+  sim.set('/ch/17/config/name', '무선')
+  sim.set('/ch/17/insert/on', true)
+  sim.set('/ch/17/insert/sel', 'FX7L')
+  sim.set('/ch/17/gate/on', true)
+  sim.set('/ch/17/gate/thr', -60)
+  sim.set('/bus/03/config/name', '무대')
+  await new Promise((r) => setTimeout(r, 200))
+  brain = (turn) =>
+    turn === 1
+      ? { calls: [{ name: 'get_channels', input: { find: ['ch/17'] } }] }
+      : { text: '봤습니다.' }
+  await use()
+  await ask('말끝이 잘려요')
+  const state = JSON.stringify(ai.requests[0].body.messages)
+  expect(state).toMatch(/ch\/17 \| 무선 \| 무대 박스\(AES50 A\) 입력 1 \| 끼운 장치 FX7L/)
+  expect(state).toMatch(/ch\/01 \| 설교 \| 본체 입력 1 \| 마이크 전원\(48V\) 켜짐/)
+  expect(state).toMatch(/bus\/03 \| 무대 \| 출력 3/)
+  expect(state).toContain('출력 7·출력 8')
+  expect(ai.requests[1].results[0]).toContain('기준 -60 dB')
+})
+
+test('기다리는 동안 무엇을 하는지 알리고, 끝나면 지운다', async () => {
+  const free = { provider: 'gemini' as const, model: 'gemini-x', price: FREE }
+  await use('gemini')
+  await use('claude', { backups: [free] })
+  brain = (turn) =>
+    turn === 1
+      ? { calls: [{ name: 'get_channels', input: { find: ['보컬'] } }] }
+      : turn === 2
+        ? { status: 503 }
+        : { hang: true }
+  await call('ask', '하나', false)
+  await vi.waitFor(() => expect(chat.step).toContain('다른 AI 모델(gemini-x)'))
+  await call('stopAi')
+  await vi.waitFor(() => expect(chat.busy).toBe(false))
+  expect(chat.step).toBeUndefined()
+  brain = (turn) =>
+    turn === 4 ? { calls: [{ name: 'get_channels', input: { find: ['보컬'] } }] } : { hang: true }
+  await call('saveAi', settings('claude'))
+  await call('ask', '둘', false)
+  await vi.waitFor(() => expect(chat.step).toContain('채널 설정'))
+  await call('stopAi')
 })
 
 test('AI 도구에는 읽기와 제안만 있다', () => {

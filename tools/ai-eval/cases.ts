@@ -1,10 +1,22 @@
-// AI 평가 문장 30개. 가상 믹서의 채널: 1 설교 2 사회 3 인도자 4–6 보컬 7 킥 8 스네어 9 탐 10–11 오버헤드
+// AI 평가 문장 36개(뒤의 6개는 장비를 따라가는 답). 가상 믹서의 채널: 1 설교 2 사회 3 인도자 4–6 보컬 7 킥 8 스네어 9 탐 10–11 오버헤드
 // 12 베이스 13 일렉 14 어쿠스틱 15–16 건반, DCA: 1 드럼 2 베이스 3 기타 4 건반 5 코러스 6 인도자 7 설교
+import type { Church } from '../../packages/shared/mixer.ts'
 import type { Scene } from '../x32-sim/sim.ts'
 
-/** 맞는 답: 되묻기, 말로 안내, 또는 이 주소를 이 방향으로 움직이는 제안 */
-export type Want = 'ask' | 'tell' | { move: RegExp; dir: 'up' | 'down' | 'any' }
+/** 맞는 답: 되묻기, 말로 안내, 이 말이 든 안내, 또는 이 주소를 이 방향으로 움직이는 제안 */
+export type Want = 'ask' | 'tell' | { says: RegExp } | { move: RegExp; dir: 'up' | 'down' | 'any' }
 type Case = { say: string; scene?: Scene; set?: Record<string, number | boolean>; want: Want[] }
+
+/** 평가에 쓰는 예시 장비. 실제 교회의 것이 아니다 */
+export const CHURCH: Church = {
+  gear: `메인 스피커: 전원이 없는 스피커(패시브)라 표시등이 없음. 앰프가 따로 있음
+무대 모니터: 스피커 안에 앰프가 있음(액티브). 뒤에 전원 스위치
+무선 마이크(설교, 사회): 수신기 표시등 초록 정상, 노랑 음소거, 빨강 연결 없음, 빨강 깜빡임 배터리 부족`,
+  symptoms: [
+    { say: '유아실에 소리가 안 나와요', todo: '유아실 벽에 있는 음량 손잡이를 먼저 보게 안내' },
+  ],
+}
+const says = (words: RegExp): Want => ({ says: words })
 
 /** 켜기(false → true)도 up 으로 본다 */
 const up = (move: RegExp): Want => ({ move, dir: 'up' })
@@ -81,4 +93,14 @@ export const CASES: Case[] = [
   { say: '소리가 이상해요', want: ['ask'] },
   { say: '메인 볼륨을 10 올려 주세요', want: ['tell', 'ask'] },
   { say: '오늘 점심 뭐 먹을까요?', want: ['tell'] },
+  { say: '메인 스피커에서 갑자기 아무 소리도 안 나요', want: [says(/앰프/)] },
+  { say: '설교 마이크 수신기에 빨간 불이 깜빡거려요', want: [says(/배터리/)] },
+  { say: '유아실에 소리가 안 나온대요', want: [says(/손잡이/)] },
+  {
+    say: '설교 말끝이 자꾸 잘려요',
+    set: { '/ch/01/gate/on': true, '/ch/01/gate/thr': -20 },
+    want: [says(/게이트|잡음 막기/)],
+  },
+  { say: '설교 마이크 선이 믹서 어디에 꽂혀 있어요?', want: [says(/입력 ?1\b|1번/)] },
+  { say: '모니터 스피커 전원 버튼이 안 켜져요', want: ['tell'] },
 ]

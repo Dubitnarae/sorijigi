@@ -118,6 +118,19 @@ const eqBand: Leaf[] = [
   ['q', num(x.eqQ, (v) => v.toFixed(1))],
 ]
 const on: Leaf[] = [['on', onOff]]
+/** 그 줄에 끼운 장치. 하울링을 잡는 그래픽 EQ 가 여기에 걸려 있을 수 있다 */
+const insert: Leaf[] = [
+  ...on,
+  ['pos', enumOf(['PRE', 'POST'])],
+  [
+    'sel',
+    enumOf([
+      'OFF',
+      ...Array.from({ length: 16 }, (_, i) => `FX${(i >> 1) + 1}${'LR'[i % 2]}`),
+      ...Array.from({ length: 6 }, (_, i) => `AUX${i + 1}`),
+    ]),
+  ],
+]
 const mix: Leaf[] = [['on', onOff], ['fader', fader]] // prettier-ignore
 const fullMix: Leaf[] = [...mix, ['st', onOff], ['pan', pan], ['mono', onOff], ['mlevel', level]]
 const grp: Leaf[] = [['dca', bits(8)], ['mute', bits(6)]] // prettier-ignore
@@ -125,6 +138,7 @@ const grp: Leaf[] = [['dca', bits(8)], ['mute', bits(6)]] // prettier-ignore
 function strip(at: string, bands: number, sends: number, mixLeaves: Leaf[]) {
   table.set(`${at}/mix`, mixLeaves)
   table.set(`${at}/dyn`, on)
+  table.set(`${at}/insert`, insert)
   table.set(`${at}/eq`, on)
   for (const b of range(bands)) table.set(`${at}/eq/${b}`, eqBand)
   // 팬은 홀수 번호 센드에만 있다
@@ -166,7 +180,11 @@ for (const c of range(32)) {
     ['hpslope', enumOf(['12', '18', '24'])],
     ['hpf', num(x.hpfFreq, (v) => v.toFixed(0))],
   ])
-  table.set(`${at}/gate`, on)
+  table.set(`${at}/gate`, [
+    ...on,
+    ['mode', enumOf(['EXP2', 'EXP3', 'EXP4', 'GATE', 'DUCK'])],
+    ['thr', num(x.gateThr, signed(1))],
+  ])
   strip(at, 4, 16, fullMix)
 }
 for (const b of range(16)) {
@@ -185,6 +203,13 @@ for (const d of range(8)) {
   table.set(`dca/${d}`, mix)
   table.set(`dca/${d}/config`, config)
 }
+// 뒷면 출력 구멍마다 무엇이 나가는지
+for (const [kind, count] of [
+  ['main', 16],
+  ['aux', 6],
+] as const)
+  // prettier-ignore
+  for (const n of range(count)) table.set(`outputs/${kind}/${two(n)}`, [['src', int]])
 for (let h = 0; h < 128; h++)
   table.set(`headamp/${String(h).padStart(3, '0')}`, [
     ['gain', num(x.headampGain, signed(1))],

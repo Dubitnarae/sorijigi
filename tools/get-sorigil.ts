@@ -1,4 +1,4 @@
-// 준비 체크리스트와 문제 해결 안내를 소리길(옆 폴더)의 content/ 에서 가져온다. 글은 소리길에서만 고친다.
+// 준비 체크리스트와 문제 해결 안내, EQ 지도(AI 가 읽음)를 소리길(옆 폴더)의 content/ 에서 가져온다. 글은 소리길에서만 고친다.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
@@ -16,6 +16,7 @@ export function build() {
     checklist: read('checklists/sunday-before'),
     troubles: ['howling', 'no-sound', 'wireless-drop'].map((id) => read(`troubles/${id}`)),
     leader: read('site').leader.message,
+    eq: read('eqmap'),
   }
 }
 

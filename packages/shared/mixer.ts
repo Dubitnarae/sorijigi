@@ -214,6 +214,18 @@ export type StripInfo = {
   memo: string
 }
 
+/** 관리자가 적는 우리 교회만의 것. AI 가 답할 때마다 읽는다 */
+export type Church = {
+  /** 장비 목록: 모델, 전원이 있는 곳, 표시등의 뜻 */
+  gear: string
+  /** 증상 사전: 이런 말이 나오면 이렇게 */
+  symptoms: { say: string; todo: string }[]
+}
+export const GEAR_MAX = 2000
+export const CHURCH_SYMPTOMS_MAX = 30
+export const SAY_MAX = 100
+export const TODO_MAX = 300
+
 /** 지금 레벨(dBFS) */
 export type MeterFrame = { ch: number[]; bus: number[]; mtx: number[]; main: number[] }
 export type MeterSummary = { peak: number; average: number; clips: number; noSignal: boolean }
@@ -267,6 +279,7 @@ export type Api = {
   diagnose: (quick: QuickPick, target?: string) => void
   saveStrip: (info: StripInfo) => void
   saveLimits: (limits: Limits) => void
+  saveChurch: (church: Church) => void
   exportAll: () => string
   importAll: (json: string) => void
   /** 키는 저장만 하고 다시 내주지 않는다. 빈 글이면 지운다 */
@@ -356,6 +369,8 @@ export type Proposal = {
   by?: string
   log?: number
   outcome?: Outcome
+  /** 적용하고 몇 초 뒤 다시 잰 소리. bad 면 새 문제가 보인다 */
+  check?: { text: string; bad: boolean }
 }
 export type ChatItem = {
   id: number
@@ -378,7 +393,8 @@ export type ChatItem = {
   /** 다른 모델로 다시 물어볼 수 있을 때 */
   retry?: { text: string; precise: boolean }
 }
-export type Chat = { items: ChatItem[]; busy: boolean; spent: number }
+/** step: 답을 기다리는 동안 지금 무엇을 하는지 */
+export type Chat = { items: ChatItem[]; busy: boolean; step?: string; spent: number }
 export type Shared = {
   /** 예배 모드 */
   service: boolean
@@ -393,6 +409,7 @@ export type Shared = {
   slots: Slot[]
   strips: StripInfo[]
   limits: Limits
+  church: Church
   ai: AiSettings
   /** 키를 넣어 둔 회사 */
   aiKeys: Provider[]
@@ -460,6 +477,25 @@ export function headampOf(values: Values, ch: number): number | undefined {
   // 사용자 지정 라우팅: 1–128 이 헤드앰프 0–127, 0 은 꺼짐, 그 위는 카드·AUX
   const user = values[`/config/userrout/in/${two(slot + 1)}`]
   return typeof user === 'number' && user >= 1 && user <= 128 ? user - 1 : undefined
+}
+/** 케이블을 찾아갈 때 볼 구멍: 채널이 꽂힌 입력과, 버스·메인이 나가는 출력. 모르면 빈 글 */
+export function socketsOf(values: Values, id: string): string {
+  const [kind, n] = [id.split('/')[0], Number(id.split('/')[1])]
+  if (kind === 'ch') {
+    const h = headampOf(values, n)
+    if (h === undefined) return ''
+    if (h < 32) return `본체 입력 ${h + 1}`
+    return h < 80 ? `무대 박스(AES50 A) 입력 ${h - 31}` : `무대 박스(AES50 B) 입력 ${h - 79}`
+  }
+  // 출력에 고른 번호: 1·2 메인 L·R, 4–19 버스, 20–25 매트릭스
+  const srcs = { main: [1, 2], bus: [n + 3], mtx: [n + 19] }[kind] ?? []
+  // shortcut: X32 Compact 뒷면 기준이라 출력 9–16 은 빼고, 출력 묶음을 다른 것으로 돌린 라우팅은 보지 않는다. 다른 모델을 쓰면 넓힌다
+  const found = (['main', 'aux'] as const).flatMap((where) =>
+    Array.from({ length: where === 'main' ? 8 : 6 }, (_, i) => i + 1)
+      .filter((o) => srcs.includes(Number(values[`/outputs/${where}/${two(o)}/src`])))
+      .map((o) => `${where === 'aux' ? 'AUX ' : ''}출력 ${o}`),
+  )
+  return found.join('·')
 }
 /** 이 헤드앰프를 쓰는 채널 번호들 */
 export const headampUsers = (values: Values, n: number) =>
