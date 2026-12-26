@@ -1,6 +1,6 @@
 // AI 가 쓰는 도구. 읽기와 제안만 있고, 믹서 값을 바꾸는 도구는 만들지 않는다.
 // 입력은 AI 가 쓴 것이라 형식이 틀릴 수 있으므로 하나하나 확인한다.
-import { label, valueText } from '../../../../packages/shared/labels.ts'
+import { label, stripName, valueText } from '../../../../packages/shared/labels.ts'
 import {
   busPair,
   guessKind,
@@ -66,6 +66,36 @@ export function naming(values: Values, strips: StripInfo[], hide: boolean): Valu
     else if (own) out[`/${id}/config/name`] = own
   }
   return out
+}
+
+/** 이름 바로 뒤에 올 수 있는 말. 「인도자」의 「인도」처럼 다른 낱말의 앞부분은 이름으로 보지 않는다 */
+const TAIL =
+  '(?=님?(?:(?:이|가|은|는|을|를|의|도|만|에|에서|에게|한테|께|께서|와|과|랑|이랑|하고|로|으로|보다|처럼|까지|부터|요|이요)(?:도|만|는|은)?)?(?![\\p{L}\\p{N}]))'
+/** 사람이 쓴 질문 속의 이름을 「채널 5」처럼 번호로 바꾼다. 똑같이 적혀 있고 한 곳만 가리킬 때만 바꾼다 */
+export function numbering(real: Values, strips: StripInfo[]): (text: string) => string {
+  const owners = new Map<string, Set<string>>()
+  for (const id of STRIPS) {
+    const s = strips.find((x) => x.id === id)
+    // 버스는 듣는 사람으로 부른다(「인도자」, 「인도자 모니터」)
+    const heard = s?.place && /^(bus|mtx)/.test(id) ? [s.place, `${s.place} ${s.kind}`] : []
+    for (const raw of [s?.name, real[`/${id}/config/name`], ...heard]) {
+      const name = String(raw ?? '').trim()
+      // 「3」이나 「A」는 값이나 카드 번호일 수 있다
+      if (/[가-힣]|\p{L}.|.\p{L}/u.test(name))
+        owners.set(name, (owners.get(name) ?? new Set()).add(id))
+    }
+  }
+  if (!owners.size) return (text) => text
+  // 긴 이름부터 본다. 여럿을 가리키는 이름도 넣어야 그 안의 짧은 이름이 대신 바뀌지 않는다
+  const all = [...owners.keys()]
+    .toSorted((a, b) => b.length - a.length)
+    .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const found = new RegExp(`(?<![\\p{L}\\p{N}])(?:${all.join('|')})${TAIL}`, 'gu')
+  return (text) =>
+    text.replace(found, (name) => {
+      const [id, ...others] = owners.get(name)!
+      return others.length ? name : stripName({}, id)
+    })
 }
 
 export type Strip = {
@@ -557,7 +587,12 @@ export function proposalText(p: Proposal): string {
   }[p.status]
   const result =
     p.outcome &&
-    { better: ', 좋아졌다고 함', same: ', 그대로라고 함', worse: ', 더 나빠졌다고 함' }[p.outcome]
+    {
+      better: ', 좋아졌다고 함',
+      more: ', 조금 나아졌지만 모자란다고 함',
+      same: ', 그대로라고 함',
+      worse: ', 더 나빠졌다고 함',
+    }[p.outcome]
   return p.options
     .map((o, i) => {
       const what = o.items.map((x) => `${x.address} ${round(x.from)} → ${round(x.to)}`).join(', ')

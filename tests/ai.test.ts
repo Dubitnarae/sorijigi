@@ -608,6 +608,36 @@ test('무료 모델에는 이름을 보내지 않는다. 앞선 답과 빠른 �
   expect(sent).not.toMatch(/김철수|철수자리|우리 교회 메모/)
 })
 
+test('이름을 숨길 때 질문 속 이름은 똑같이 적혀 있고 하나로 정해지면 번호로 바꾼다', async () => {
+  const strip = { kind: '', grp: '', place: '', memo: '', protected: false }
+  const map = [
+    { id: 'ch/05', name: '싱어 3', kind: '보컬' },
+    { id: 'ch/08', name: '인도자', kind: '보컬' },
+    { id: 'ch/19', name: '인도자', kind: '보컬' },
+    { id: 'ch/20', name: '설교' },
+    { id: 'ch/21', name: '3' },
+    { id: 'bus/02', name: '', place: '인도자', kind: '모니터' },
+  ]
+  for (const s of map) await call('saveStrip', { ...strip, ...s })
+  await use('claude', { hideNames: true })
+  brain = () => ({ text: '네' })
+  const sent = async (text: string) => {
+    await ask(text)
+    return JSON.stringify(ai.requests.at(-1)!.body.messages)
+  }
+  expect(await sent('싱어 3이 안 들려요. 인도자 모니터도 작대요')).toContain(
+    '채널 5이 안 들려요. 버스 2도 작대요',
+  )
+  // 여럿을 가리키는 이름, 다른 낱말의 앞부분, 숫자뿐인 이름은 그대로
+  expect(await sent('인도자가 작고 설교자는 3 dB 커요. 싱어 34는요?')).toContain(
+    '인도자가 작고 설교자는 3 dB 커요. 싱어 34는요?',
+  )
+  // 화면의 대화에는 쓴 그대로 남는다
+  expect(chat.items.some((i) => i.text.includes('싱어 3이 안 들려요'))).toBe(true)
+  await use('claude')
+  expect(await sent('싱어 3이 안 들려요')).toContain('싱어 3이 안 들려요')
+})
+
 test('한 번에 하나만 묻고, 멈출 수 있다', async () => {
   brain = () => ({ hang: true })
   await use()

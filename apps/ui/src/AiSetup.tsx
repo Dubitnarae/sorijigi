@@ -193,8 +193,9 @@ export function AiSetup() {
       <p className="dim">
         <b>무료로 쓰기</b>: 결제를 연결하지 않은 구글 계정의 Gemini 키를 저장하고 아래 버튼을
         누르세요. 무료 사용에서는 보낸 내용을 구글이 제품 개선에 쓰고 사람이 볼 수 있어, 채널 이름과
-        메모는 저절로 빼고 보냅니다. 그래서 “싱어 3”처럼 이름으로는 못 물어보고 “채널 5”처럼 번호로
-        물어야 합니다. 결제를 연결한 계정이면 실제 요금이 나가고 여기에는 0으로 보입니다.
+        메모는 저절로 빼고 보냅니다. 질문에 채널 맵의 이름을 똑같이 적으면 “채널 5”처럼 번호로 바꿔
+        보냅니다. 다르게 적었거나 같은 이름이 둘이면 바뀌지 않고 그대로 나가니 번호로 적어 주세요.
+        결제를 연결한 계정이면 실제 요금이 나가고 여기에는 0으로 보입니다.
       </p>
       <p>
         <button type="button" disabled={!gemini} onClick={() => set({ fast: FREE })}>
@@ -245,7 +246,8 @@ export function AiSetup() {
             checked={ai.hideNames}
             onChange={(e) => set({ hideNames: e.target.checked })}
           />{' '}
-          채널 이름·메모·바꾼 사람은 AI 회사에 보내지 않기(질문에 직접 쓴 이름은 보내집니다)
+          채널 이름·메모·바꾼 사람은 AI 회사에 보내지 않기(질문에 적은 이름은 채널 맵과 똑같을 때만
+          번호로 바뀝니다)
         </label>
       </p>
       <label className="church-note">

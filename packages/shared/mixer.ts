@@ -317,7 +317,8 @@ export type AiSettings = {
   note: string
 }
 
-export type Outcome = 'better' | 'same' | 'worse'
+/** more: 나아졌지만 모자라서 되돌리지 않고 한 번 더 찾음 */
+export type Outcome = 'better' | 'more' | 'same' | 'worse'
 export type ProposalOption = {
   title: string
   reason: string
@@ -348,8 +349,13 @@ export type ChatItem = {
   proposal?: Proposal
   /** 답한 AI 모델 */
   model?: string
-  /** AI 없이 진단한 답. say 는 AI 에게 이어서 물을 글, targets 는 되묻기 버튼 */
-  rule?: { quick: QuickPick; say: string; targets?: { id: string; label: string }[] }
+  /** AI 없이 진단한 답. say 는 AI 에게 이어서 물을 글, target 은 되묻기에서 고른 소리, targets 는 되묻기 버튼 */
+  rule?: {
+    quick: QuickPick
+    say: string
+    target?: string
+    targets?: { id: string; label: string }[]
+  }
   /** 다른 모델로 다시 물어볼 수 있을 때 */
   retry?: { text: string; precise: boolean }
 }

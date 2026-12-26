@@ -185,5 +185,5 @@ function limit(c: Check, name: keyof Limits): Verdict {
     return no(`한 번에 ${once} dB까지만 바꿀 수 있습니다.${other}`)
   const moved = freeDown ? to - before : Math.abs(to - before)
   if (moved > total + slack)
-    return no(`30초 동안 ${total} dB까지만 바꿀 수 있습니다. 잠시 뒤에 다시 해 주세요.${other}`)
+    return no(`30초 동안 ${total} dB까지만 바꿀 수 있습니다. 30초쯤 뒤에 다시 해 주세요.${other}`)
 }

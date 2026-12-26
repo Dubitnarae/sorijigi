@@ -125,6 +125,29 @@ test('인터넷과 AI 없이: 누르면 카드가 뜨고, 승인해야 바뀌고
   expect((await pc.call('ask', '안녕', false)).error).toContain('모델')
 })
 
+test('한 번 더: 되돌리지 않고 같은 소리를 다시 진단하며, 한도에 걸리면 할 일을 알린다', async () => {
+  await play('normal')
+  const first = await press('quiet', '', 'ch/04')
+  expect(first.rule).toMatchObject({ target: 'ch/04' })
+  expect((await pc.call('applyProposal', first.id, 0, false)).value.ok).toBe(true)
+  const once = sim.get(VOCAL) as number
+  expect(once).toBeGreaterThan(0)
+  // 화면의 「조금 나아졌어요, 한 번 더」가 부르는 것과 같다
+  const { quick, target } = first.rule!
+  let next = await press(quick.symptom, quick.place, target)
+  expect((await pc.call('saveOutcome', first.id, 'more')).error).toBeUndefined()
+  expect(pc.seen.chat.items.find((i) => i.id === first.id)!.proposal!.outcome).toBe('more')
+  expect(sim.get(VOCAL)).toBeCloseTo(once, 1)
+  expect(next.proposal).toBeDefined()
+  for (let n = 0; n < 5 && next.proposal; n++) {
+    expect((await pc.call('applyProposal', next.id, 0, false)).value.ok).toBe(true)
+    next = await press(quick.symptom, quick.place, target)
+  }
+  expect(sim.get(VOCAL)).toBeGreaterThan(once)
+  expect(next.proposal).toBeUndefined()
+  expect(next.text).toMatch(/30초쯤 뒤에.*믹서 본체에서/s)
+})
+
 test('대화가 한꺼번에 여러 번 바뀌어도 화면에는 한 번만, 답보다 먼저 보낸다', async () => {
   await new Promise((r) => setTimeout(r, 100))
   const before = pc.seen.chats

@@ -21,11 +21,22 @@ const STATUS = {
   rejected: '거절했습니다',
   expired: '그사이 값이 바뀌어 다시 확인이 필요합니다. 다시 물어봐 주세요.',
 }
-const FELT = { better: '좋아졌어요', same: '그대로예요', worse: '더 나빠졌어요' }
+const FELT = {
+  better: '좋아졌어요',
+  more: '조금 나아졌어요',
+  same: '그대로예요',
+  worse: '더 나빠졌어요',
+}
 
-/** 적용한 뒤: 나아지지 않았으면 되돌리고 다시 묻는다 */
-function Result(props: { id: number; p: Proposal; precise: boolean; askAi: boolean }) {
-  const { id, p, precise, askAi } = props
+type ResultProps = {
+  id: number
+  p: Proposal
+  rule: ChatItem['rule']
+  precise: boolean
+  askAi: boolean
+}
+/** 적용한 뒤: 모자라면 그대로 두고 한 번 더, 나아지지 않았으면 되돌리고 다시 묻는다 */
+function Result({ id, p, rule, precise, askAi }: ResultProps) {
   const undone = useStore((s) => s.log.find((e) => e.id === p.log)?.undone)
   if (p.outcome) return <p className="dim">결과: {FELT[p.outcome]}</p>
   if (undone) return <p className="dim">되돌렸습니다.</p>
@@ -37,13 +48,30 @@ function Result(props: { id: number; p: Proposal; precise: boolean; askAi: boole
     const felt = outcome === 'same' ? '그대로예요' : '더 나빠졌어요'
     await tryCall(api.ask(`적용해 봤는데 ${felt}. 되돌렸으니 다른 방법을 찾아 주세요.`, precise))
   }
+  const more = async () => {
+    const next = rule
+      ? api.diagnose(rule.quick, rule.target)
+      : api.ask(
+          '적용해 봤는데 조금 나아졌지만 모자라요. 되돌리지 않았으니 지금 값에서 한 번 더 제안해 주세요.',
+          precise,
+        )
+    // 묻지 못했으면 다시 누를 수 있게 둔다
+    if (await tryCall(next.then(() => true))) await tryCall(api.saveOutcome(id, 'more'))
+  }
   const undoing = askAi ? '되돌리고 다시 찾기' : '되돌리기'
   return (
     <div className="felt">
       <span>들어 보니 어떤가요?</span>
       <button onClick={() => tryCall(api.saveOutcome(id, 'better'))}>좋아졌어요</button>
+      {(rule || askAi) && <button onClick={more}>조금 나아졌어요, 한 번 더</button>}
       <button onClick={() => again('same')}>그대로예요({undoing})</button>
       <button onClick={() => again('worse')}>더 나빠졌어요({undoing})</button>
+      {(rule || askAi) && (
+        <small className="dim">
+          한 번 더는 30초쯤 듣고 누르세요. 30초 동안 바꿀 수 있는 폭이 정해져 있습니다. 급하면 믹서
+          본체에서 조절하세요.
+        </small>
+      )}
     </div>
   )
 }
@@ -197,7 +225,7 @@ function Item({ i, last, precise, ai, learn, onGuide }: ItemProps) {
             </p>
           )}
           {(p.status === 'applied' || p.status === 'half') && !support && (
-            <Result id={i.id} p={p} precise={precise} askAi={ai && !rule} />
+            <Result id={i.id} p={p} rule={rule} precise={precise} askAi={ai && !rule} />
           )}
         </>
       )}

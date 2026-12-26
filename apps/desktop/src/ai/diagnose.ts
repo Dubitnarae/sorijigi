@@ -76,7 +76,9 @@ export async function diagnose(
       ? '보호된 채널이 묶여 있어 카드로 만들지 않습니다. 사람이 직접 눌러야 합니다.'
       : why.includes(GUARDED)
         ? '보호된 채널입니다. 관리자가 믹서 탭이나 믹서 본체에서 직접 조절해야 합니다.'
-        : why
+        : why.includes('30초 동안')
+          ? `${why} 급하면 믹서 본체에서 조절하세요.`
+          : why
 
   /** 안전 규칙을 통과한 카드만 남기고, 하나도 없으면 그 이유를 적는다 */
   async function answer(text: string, drafts: Draft[]): Promise<Diagnosis> {

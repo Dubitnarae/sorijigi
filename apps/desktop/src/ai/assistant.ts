@@ -45,6 +45,7 @@ import {
 } from './providers.ts'
 import {
   naming,
+  numbering,
   overview,
   proposalText,
   runTool,
@@ -384,6 +385,7 @@ export class Assistant {
     const picked = String(target)
       .split(' ')
       .filter((id) => /^((ch|bus)\/\d\d|all|unsure)$/.test(id))
+    const chosen = picked.join(' ')
     const names = picked
       .map((id) => ({ all: '전체', unsure: '잘 모르겠어요' })[id] ?? stripName(c.values, id))
       .join(' → ')
@@ -393,10 +395,10 @@ export class Assistant {
       this.#d.limits(),
       quick.symptom,
       quick.place,
-      picked.join(' '),
+      chosen,
     )
     this.#add({ role: 'user', who: who.name, text: say })
-    const rule = { quick, say, targets }
+    const rule = { quick, say, target: chosen, targets }
     if (options) this.#propose(text, { options, status: 'open' }, { rule })
     else this.#add({ role: 'ai', text, rule })
   }
@@ -499,7 +501,7 @@ export class Assistant {
   }
 
   // shortcut: 오래된 대화는 요약하지 않고 뺀다. 앞 이야기를 잊는 일이 잦으면 요약을 붙인다
-  /** secret 을 주면 프로그램과 AI 가 쓴 글에서 채널 이름을 지운다(사람이 쓴 질문은 그대로) */
+  /** secret 을 주면 프로그램과 AI 가 쓴 글에서는 채널 이름을 지우고, 사람이 쓴 질문에서는 번호로 바꾼다 */
   #history(items: ChatItem[], state: string, secret?: Values) {
     const names = secret
       ? [
@@ -512,6 +514,7 @@ export class Assistant {
           .toSorted((a, b) => b.length - a.length)
       : []
     const clean = (text: string) => names.reduce((t, n) => t.replaceAll(n, ''), text)
+    const asNumbers = secret ? numbering(secret, this.#d.strips()) : (text: string) => text
     const talk = items.filter((i) => i.role !== 'note')
     const asked = talk.flatMap((i, n) => (i.role === 'user' ? [n] : []))
     // 지난주 대화를 오늘 일로 알고 답하지 않게 한다. 지금 질문은 늘 보낸다
@@ -520,7 +523,7 @@ export class Assistant {
     return recent.map((i, n) => {
       // 빠른 버튼으로 보낸 질문은 프로그램이 이름을 넣어 쓴 글이다
       const typed = i.role === 'user' && !recent[n + 1]?.rule
-      const parts = [typed ? i.text : clean(i.text)]
+      const parts = [typed ? asNumbers(i.text) : clean(i.text)]
       if (i.choices) parts.push(clean(`(버튼: ${i.choices.join(' / ')})`))
       if (i.proposal) parts.push(clean(proposalText(i.proposal)))
       if (n === recent.length - 1) parts.push(`[지금 상태] ${state}`)
@@ -593,7 +596,7 @@ export class Assistant {
   saveOutcome(who: Who, id: number, outcome: Felt) {
     needRole(who)
     const p = this.#items.find((i) => i.id === id)?.proposal
-    if (!p?.log || !['better', 'same', 'worse'].includes(outcome))
+    if (!p?.log || !['better', 'more', 'same', 'worse'].includes(outcome))
       throw new Error('적용한 제안이 아닙니다.')
     this.#update(id, { outcome })
   }
