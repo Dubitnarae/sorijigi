@@ -131,10 +131,13 @@ export function overview(c: Context) {
           ? ['뮤트']
           : []
       const l = isDca ? undefined : level(c, s.id)
+      // 사람은 DCA 번호를 모른다. 무엇이 묶였는지 알아야 AI 가 묻지 않고 고른다
+      const members = isDca && used.filter((m) => dcasOf(c, m.id).includes(s.id)).map((m) => m.id)
       return [
         s.id,
         s.name,
         `fader ${round(c.values[`${mix}/fader`] ?? 0)}`,
+        members && members.length && `묶인 것 ${members.join(' ')}`,
         l && (l.no_signal ? '무신호' : `peak ${l.peak_dBFS} avg ${l.average_dBFS}`),
         l?.clips && `찌그러짐 ${l.clips}회`,
         why.length && `꺼짐(${why.join(', ')})`,
@@ -362,6 +365,11 @@ export const TOOLS: Tool[] = [
       const choices = list(input.choices)
         .map((x) => text(x, 40))
         .filter(Boolean)
+      if (/dca/i.test([question, ...choices].join(' ')))
+        return {
+          text: '사용자는 DCA가 무엇인지 모릅니다. 어느 DCA인지는 [지금 상태]의 DCA 이름과 묶인 것, 채널 맵의 종류·그룹으로 직접 찾으세요. 그래도 되물어야 하면 악기나 사람 이름으로 물으세요.',
+          error: true,
+        }
       if (!question || choices.length < 2 || choices.length > 4)
         return { text: '질문과 버튼 2–4개를 넣어 주세요.', error: true }
       return { question, choices }

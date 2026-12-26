@@ -287,6 +287,25 @@ test('짝지은 버스는 한쪽만 말해도 두 쪽을 같은 값으로 카드
   for (const a of [left, right]) expect(sim.get(a)).toBeCloseTo(0, 1)
 })
 
+test('어느 DCA에 무엇이 묶였는지 알려 주고, 사람에게 DCA를 묻는 되묻기는 돌려보낸다', async () => {
+  sim.set('/ch/07/grp/dca', 1)
+  await use()
+  brain = (turn) =>
+    turn === 1
+      ? {
+          calls: [
+            {
+              name: 'ask_user_choice',
+              input: { question: '드럼은 DCA 몇 번인가요?', choices: ['DCA 1', 'DCA 2'] },
+            },
+          ],
+        }
+      : card(up2)
+  expect((await ask('드럼 소리 줄여 줘')).proposal).toBeDefined()
+  expect(JSON.stringify(ai.requests[0].body.messages)).toContain('묶인 것 ch/07')
+  expect(JSON.stringify(ai.requests[1].results)).toContain('DCA가 무엇인지 모릅니다')
+})
+
 test('카드가 뜬 뒤 같은 값이 바뀌면 만료되고, 다른 값이 바뀌면 그대로다', async () => {
   await use()
   const { id } = await ask()
