@@ -1,6 +1,13 @@
 import { useState } from 'react'
 import { CHECK_ITEMS, CHECKLIST } from '../../../packages/shared/learn.ts'
-import { NOTE_MAX, type Notes, type Precheck as Result } from '../../../packages/shared/mixer.ts'
+import {
+  NOTE_MAX,
+  slotId,
+  slotNext,
+  slotText,
+  type Notes,
+  type Precheck as Result,
+} from '../../../packages/shared/mixer.ts'
 import { api, ask, toast, tryCall, useStore } from './store.ts'
 
 const when = (at: number) =>
@@ -25,6 +32,14 @@ export function LastNext() {
   )
 }
 
+/** 무엇과 견줬는지. 그 예배의 기준이 없어 공통 기준을 썼으면 그렇게 알린다 */
+const against = ({ slot, own, baseAt }: Result) =>
+  own
+    ? `${when(baseAt!)}에 저장한 「${slot}」 기준`
+    : slot
+      ? `「${slot}」 기준이 따로 없어 ${when(baseAt!)}에 저장한 공통 기준`
+      : `${when(baseAt!)}에 저장한 기준`
+
 type Checked = Result & { at: number }
 /** 마지막 점검. 고치러 믹서 탭에 다녀와도 남도록 화면 밖에 둔다 */
 let kept: Checked | undefined
@@ -43,10 +58,19 @@ export function Precheck() {
     show(r)
     setOld(false)
   }
+  const slots = useStore((s) => s.shared.slots)
+  /** 고르지 않으면 지금이나 다음 예배. 1부가 끝나면 저절로 2부로 바뀐다 */
+  const next = useStore((s) => {
+    const slot = slotNext(s.shared.slots)
+    return slot ? slotId(slot) : ''
+  })
+  const [picked, pick] = useState<string>()
+  const slot = slots.find((s) => slotId(s) === (picked ?? next))
+  const base = slot ? `「${slotText(slot)}」 기준` : slots.length ? '공통 기준' : '기준'
   const [busy, setBusy] = useState(false)
   const run = async () => {
     setBusy(true)
-    const r = await tryCall(api.precheck())
+    const r = await tryCall(api.precheck(slot ? slotId(slot) : ''))
     setBusy(false)
     // 실패하면 앞의 결과를 지금 것으로 잘못 보지 않게 지운다
     setResult(r && { ...r, at: Date.now() })
@@ -59,6 +83,21 @@ export function Precheck() {
       <p className="dim">
         씬을 부른 뒤 누르면 꺼져 있거나 달라진 것을 찾아 줍니다. 믹서는 바꾸지 않습니다.
       </p>
+      {slots.length > 0 && (
+        <p>
+          <label>
+            어느 예배{' '}
+            <select value={slot ? slotId(slot) : ''} onChange={(e) => pick(e.target.value)}>
+              {slots.map((s, n) => (
+                <option key={n} value={slotId(s)}>
+                  {slotText(s)}
+                </option>
+              ))}
+              <option value="">공통</option>
+            </select>
+          </label>
+        </p>
+      )}
       <div className="banks">
         <button className="primary" disabled={!ready || busy} onClick={run}>
           {busy ? '점검하는 중…' : result ? '다시 점검' : '점검하기'}
@@ -68,10 +107,14 @@ export function Precheck() {
             disabled={!ready}
             onClick={async () => {
               const yes = await ask(
-                '지금 게인, 페이더, 뮤트, 보내는 양을 기준으로 저장합니다. 소리가 잘 맞을 때 누르세요. 전에 저장한 기준은 지워집니다.',
+                `지금 게인, 페이더, 뮤트, 보내는 양을 ${base}으로 저장합니다. 소리가 잘 맞을 때 누르세요. 전에 저장한 ${base}은 지워집니다.${slots.length ? ' 나머지 기준은 그대로입니다.' : ''}`,
               )
-              if (!yes || (await tryCall(api.saveBase().then(() => true))) !== true) return
-              toast('지금 상태를 기준으로 저장했습니다.')
+              if (
+                !yes ||
+                (await tryCall(api.saveBase(slot ? slotId(slot) : '').then(() => true))) !== true
+              )
+                return
+              toast(`지금 상태를 ${base}으로 저장했습니다.`)
               if (result) void run()
             }}
           >
@@ -113,7 +156,7 @@ export function Precheck() {
           )}
           <p className="dim">
             {result.baseAt
-              ? `${when(result.baseAt)}에 저장한 기준과 견줬습니다.${result.gainsOnly ? ' 전에 저장한 기준이라 게인만 봤습니다. 소리가 잘 맞을 때 관리자가 다시 저장하면 페이더·뮤트·보내는 양도 견줍니다.' : ''}`
+              ? `${against(result)}과 견줬습니다.${result.gainsOnly ? ' 전에 저장한 기준이라 게인만 봤습니다. 소리가 잘 맞을 때 관리자가 다시 저장하면 페이더·뮤트·보내는 양도 견줍니다.' : ''}`
               : '기준이 없어 달라진 것은 견주지 않았습니다. 소리가 잘 맞을 때 관리자가 기준을 저장해 주세요.'}
           </p>
         </div>

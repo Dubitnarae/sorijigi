@@ -209,15 +209,17 @@ function Contact() {
         문제 해결 안내로 안 될 때 봉사자가 연락할 곳입니다. 안내의 끝에 관리자와 봉사자에게만
         보입니다. 신고자, 원격 지원, AI에는 보내지 않고 설정 백업에도 넣지 않습니다.
       </p>
-      <label>
-        이름과 번호
-        <input
-          value={draft?.text ?? saved}
-          maxLength={CONTACT_MAX}
-          placeholder="예: 김집사 010-0000-0000"
-          onChange={(e) => setDraft({ text: e.target.value })}
-        />
-      </label>
+      <p>
+        <label>
+          이름과 번호{' '}
+          <input
+            value={draft?.text ?? saved}
+            maxLength={CONTACT_MAX}
+            placeholder="예: 김집사 010-0000-0000"
+            onChange={(e) => setDraft({ text: e.target.value })}
+          />
+        </label>
+      </p>
       <div className="banks">
         <button className="primary" disabled={!draft}>
           저장

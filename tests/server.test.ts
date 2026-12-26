@@ -2,8 +2,9 @@ import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, win32 } from 'node:path'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { WebSocket } from 'ws'
+import { slotId } from '../packages/shared/mixer.ts'
 import type { MixerInfo, MixerStatus, ServerMessage, Values } from '../packages/shared/mixer.ts'
 import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
 import { startServer, uiFile } from '../apps/desktop/src/server/server.ts'
@@ -209,6 +210,8 @@ test('예배 전 점검은 저장한 기준과 견주고 믹서에 쓰지 않는
   await ready(seen)
   expect((await call('precheck')).value).toEqual({
     scene: '00 가상 믹서',
+    slot: '',
+    own: false,
     baseAt: null,
     gainsOnly: false,
     findings: [],
@@ -227,5 +230,48 @@ test('예배 전 점검은 저장한 기준과 견주고 믹서에 쓰지 않는
   const old = (await call('precheck')).value
   expect(old).toMatchObject({ baseAt: 1, gainsOnly: true })
   expect(old.findings).toHaveLength(1)
+  expect(sim.writes).toEqual([])
+})
+
+test('점검 기준: 예배마다 따로 저장하고, 없는 예배는 공통 기준과 견준다', async () => {
+  // 주일 1부 전. 시계만 바꾸고 타이머는 그대로 둔다
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 27, 8, 30) })
+  onTestFinished(() => void vi.useRealTimers())
+  db.setSetting('mixerIp', '127.0.0.1')
+  await start()
+  const { seen, call } = await join1()
+  await ready(seen)
+  const slots = [
+    { day: 0, start: '09:00', end: '10:30', name: '1부' },
+    { day: 0, start: '11:00', end: '12:30', name: '2부' },
+  ]
+  expect((await call('saveSlots', slots)).error).toBeUndefined()
+  const [first, second] = slots.map(slotId)
+  const on = async (ch: string, value: boolean) => {
+    sim.set(`/ch/${ch}/mix/on`, value)
+    await vi.waitFor(() => expect(seen.values[`/ch/${ch}/mix/on`]).toBe(value))
+  }
+  await call('saveBase') // 공통: 3번과 4번 모두 켜짐
+  await on('04', false)
+  await call('saveBase', first) // 1부: 4번 끔
+  const texts = async (slot?: string) => {
+    const { value } = await call('precheck', ...(slot === undefined ? [] : [slot]))
+    return { ...value, bad: value.findings.filter((f: any) => f.bad).map((f: any) => f.text) }
+  }
+  // 고르지 않으면 다음 예배인 1부
+  expect(await texts()).toMatchObject({ slot: '1부(일 09:00)', own: true, bad: [] })
+  // 2부는 따로 없어 공통과, 공통을 고르면 공통과 견준다
+  const off = [expect.stringContaining('꺼진 것: 채널 4')]
+  expect(await texts(second)).toMatchObject({ slot: '2부(일 11:00)', own: false, bad: off })
+  expect(await texts('')).toMatchObject({ slot: '', own: false, bad: off })
+  // 2부를 저장해도 1부의 기준은 그대로다
+  await on('04', true)
+  await on('03', false)
+  await call('saveBase', second)
+  expect(await texts(second)).toMatchObject({ own: true, bad: [] })
+  expect((await texts(first)).bad).toHaveLength(2)
+  vi.setSystemTime(new Date(2026, 11, 27, 10, 40))
+  expect(await texts()).toMatchObject({ slot: '2부(일 11:00)', own: true, bad: [] })
+  expect((await call('saveBase', '0 07:00')).error).toContain('시간표에 없는')
   expect(sim.writes).toEqual([])
 })

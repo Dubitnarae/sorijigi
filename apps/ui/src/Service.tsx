@@ -1,9 +1,7 @@
 import { useEffect, useState } from 'react'
-import type { Handover, Slot } from '../../../packages/shared/mixer.ts'
+import { DAYS, type Handover, type Slot } from '../../../packages/shared/mixer.ts'
 import { api, ask, toast, tryCall, useDraft, useStore } from './store.ts'
 import { Discard } from './Discard.tsx'
-
-const DAYS = [...'일월화수목금토']
 
 /** 왼쪽 줄 버튼. 켜기는 누구나, 끄기는 관리자만 */
 export function ServiceButton() {

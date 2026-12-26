@@ -14,6 +14,9 @@ import {
   PC_NAME,
   quickText,
   SCENES,
+  slotId,
+  slotNext,
+  slotText,
   SUPPORT_NAME,
   SYMPTOMS,
   PLACES,
@@ -765,17 +768,23 @@ export async function startServer({
   const notDemo = () => {
     if (demo) throw new Error('데모를 끝낸 뒤에 바꿔 주세요.')
   }
-  async function checkNow(): Promise<Precheck> {
+  // gains 라는 이름은 게인만 저장하던 v0.13 까지의 것과 같이 읽으려고 그대로 둔다
+  type Base = { at: number; gains: Values }
+  /** 예배마다(slotId) 따로 저장한 기준. 없는 예배는 공통 기준(gainBase)을 쓴다 */
+  const ownBases = (): Record<string, Base> => JSON.parse(db.getSetting('gainBases') ?? '{}')
+  const slotOf = (id: unknown) => settings.slots().find((s) => slotId(s) === id)
+  async function checkNow(picked?: unknown): Promise<Precheck> {
     if (client?.status.phase !== 'ready') throw new Error('믹서와 연결된 뒤에 점검할 수 있습니다.')
     const scene = await client.scene()
-    // gains 라는 이름은 게인만 저장하던 v0.13 까지의 것과 같이 읽으려고 그대로 둔다
-    const base: { at: number; gains: Values } | null = JSON.parse(
-      db.getSetting('gainBase') ?? 'null',
-    )
+    const slot = typeof picked === 'string' ? slotOf(picked) : slotNext(settings.slots())
+    const own = slot && ownBases()[slotId(slot)]
+    const base: Base | null = own ?? JSON.parse(db.getSetting('gainBase') ?? 'null')
     const values = Object.fromEntries(client.values)
     const unread = client.status.missing.some((node) => CHECKED.test(node))
     return {
       scene,
+      slot: slot ? slotText(slot) : '',
+      own: !!own,
       baseAt: base?.at ?? null,
       gainsOnly: !!base && gainsOnly(base.gains),
       findings: [
@@ -920,7 +929,7 @@ export async function startServer({
       const name = engine.snapshots().find((s) => s.id === Number(id))?.reason
       return engine.restore(who, `복원: ${name}`, engine.diff(who, Number(id)), listOf(seen))
     },
-    precheck: checkNow,
+    precheck: (_who, slot) => checkNow(slot),
     check(who, id, on) {
       if (!CHECK_ITEMS.some((i) => i.id === id)) throw new Error('모르는 항목입니다.')
       const { items } = prep()
@@ -933,11 +942,15 @@ export async function startServer({
       if (kind !== 'note' && kind !== 'next') throw new Error('모르는 항목입니다.')
       savePrep({ [kind]: String(text).trim().slice(0, NOTE_MAX) })
     },
-    saveBase(who) {
+    saveBase(who, picked) {
       adminOnly(who)
+      const slot = slotOf(picked)
+      if (picked && !slot) throw new Error('시간표에 없는 예배입니다. 다시 골라 주세요.')
       // 저장할 상태(current)에는 마이크 전원이 빠져 있어, 읽기만 하는 기준에는 믹서 값을 그대로 쓴다
       const gains = baseIn({ ...engine.current(), ...Object.fromEntries(client?.values ?? []) })
-      db.setSetting('gainBase', JSON.stringify({ at: Date.now(), gains }))
+      const base: Base = { at: Date.now(), gains }
+      if (slot) db.setSetting('gainBases', JSON.stringify({ ...ownBases(), [slotId(slot)]: base }))
+      else db.setSetting('gainBase', JSON.stringify(base))
     },
     presets: () => settings.presets(),
     savePreset(who, name, scope) {

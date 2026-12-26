@@ -109,9 +109,12 @@ export type ChangeResult =
 /** 예배 전 점검에서 찾은 것. bad 가 아니면 알아 두면 되는 것 */
 export type Finding = { bad: boolean; text: string }
 /** scene 은 마지막으로 부른 씬(읽지 못하면 빈 글), baseAt 은 기준을 저장한 때.
- *  gainsOnly 는 게인만 저장하던 v0.13 까지의 기준이라 나머지는 견주지 못했다는 뜻 */
+ *  gainsOnly 는 게인만 저장하던 v0.13 까지의 기준이라 나머지는 견주지 못했다는 뜻.
+ *  slot 은 어느 예배로 점검했는지(공통이면 빈 글), own 은 그 예배에 따로 저장한 기준을 썼는지 */
 export type Precheck = {
   scene: string
+  slot: string
+  own: boolean
   baseAt: number | null
   gainsOnly: boolean
   findings: Finding[]
@@ -137,6 +140,17 @@ export type Scope = keyof typeof SCOPES
 export type Preset = { id: number; at: number; name: string; scope: Scope }
 /** 예배 시간표 한 칸. day 는 0(일)–6(토), 시각은 "09:00" */
 export type Slot = { day: number; start: string; end: string; name: string }
+export const DAYS = [...'일월화수목금토']
+/** 시작 시각으로 구분한다. 이름이나 끝나는 시각을 고쳐도 같은 예배다 */
+export const slotId = (s: Slot) => `${s.day} ${s.start}`
+export const slotText = (s: Slot) => `${s.name || '예배'}(${DAYS[s.day]} ${s.start})`
+/** 지금 하고 있거나 오늘 다음에 있을 예배 */
+export function slotNext(slots: Slot[], now = new Date()): Slot | undefined {
+  const time = `${two(now.getHours())}:${two(now.getMinutes())}`
+  return slots
+    .filter((s) => s.day === now.getDay() && time < s.end)
+    .sort((a, b) => a.start.localeCompare(b.start))[0]
+}
 /** 다음 봉사자에게 남기는 요약. from–at 동안의 변경. ai 는 AI 가 다시 쓴 글 */
 export type Handover = { from: number; at: number; text: string; ai?: string }
 /** 복원하면 바뀔 항목. blocked 면 이유를 적고 복원에서 뺀다 */
@@ -218,14 +232,14 @@ export type Api = {
   diff: (snapshotId: number) => DiffItem[]
   /** seen: 미리 본 목록. 그사이 달라졌으면 바꾸지 않는다 */
   restore: (snapshotId: number, seen?: DiffItem[]) => ChangeResult
-  /** 예배 전 점검. 믹서 값을 읽기만 한다 */
-  precheck: () => Precheck
+  /** 예배 전 점검. 믹서 값을 읽기만 한다. slot 은 견줄 예배(slotId), 빈 글이면 공통 기준, 없으면 지금에 맞게 고른다 */
+  precheck: (slot?: string) => Precheck
   /** 준비 체크리스트의 항목을 체크하거나 푼다 */
   check: (id: string, on: boolean) => void
   /** 특이사항이나 「다음 사람에게」를 고쳐 적는다. 빈 글이면 지운다 */
   saveNote: (kind: keyof Notes, text: string) => void
-  /** 지금 상태를 예배 전 점검의 기준으로 저장한다 */
-  saveBase: () => void
+  /** 지금 상태를 예배 전 점검의 기준으로 저장한다. slot 이 없거나 빈 글이면 공통 기준 */
+  saveBase: (slot?: string) => void
   presets: () => Preset[]
   /** 같은 이름이 있으면 덮어쓴다 */
   savePreset: (name: string, scope: Scope) => void

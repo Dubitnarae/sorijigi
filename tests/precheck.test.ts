@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { slotNext, slotText } from '../packages/shared/mixer.ts'
 import type { StripInfo, Values } from '../packages/shared/mixer.ts'
 import { X32Client } from '../apps/desktop/src/mixer/client.ts'
 import { baseIn, precheck } from '../apps/desktop/src/state/precheck.ts'
@@ -192,4 +193,21 @@ test('씬 이름을 읽어도 전체를 다시 읽지 않고, 씬을 부르면 �
 test('믹서가 씬을 알려 주지 않으면 빈 글', async () => {
   sim.drop = (address) => address.startsWith('/-show')
   expect(await client.scene()).toBe('')
+})
+
+test('지금 하고 있거나 오늘 다음에 있을 예배를 고른다', () => {
+  const slots = [
+    { day: 0, start: '11:00', end: '12:30', name: '2부' },
+    { day: 0, start: '09:00', end: '10:30', name: '1부' },
+    { day: 3, start: '19:30', end: '21:00', name: '' },
+  ]
+  // 2026-12-27 은 주일
+  const at = (h: number, m: number, day = 27) =>
+    slotNext(slots, new Date(2026, 11, day, h, m))?.name
+  expect(at(8, 0)).toBe('1부')
+  expect(at(10, 29)).toBe('1부')
+  expect(at(10, 30)).toBe('2부')
+  expect(at(12, 30)).toBeUndefined()
+  expect(at(8, 0, 28)).toBeUndefined()
+  expect(slots.map(slotText)).toEqual(['2부(일 11:00)', '1부(일 09:00)', '예배(수 19:30)'])
 })
