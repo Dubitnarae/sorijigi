@@ -1,11 +1,11 @@
-// 원격 접속 확인: 역할별 PIN, 12시간 세션, 여러 번 틀리면 잠금. 교회 LAN 안의 주소만 받는다.
-import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+// 원격 접속 확인: 역할별 PIN, 30일 세션, 여러 번 틀리면 잠금. 교회 LAN 안의 주소만 받는다.
+import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { networkInterfaces } from 'node:os'
 import { promisify } from 'node:util'
 import { PC_NAME, ROLES, type Role } from '../../../../packages/shared/mixer.ts'
 import type { Db } from '../db/db.ts'
 
-const SESSION_MS = 12 * 3600_000
+const SESSION_MS = 30 * 86_400_000
 const TRIES = 5
 const LOCK_MS = 60_000
 const MIN_DIGITS: Record<Role, number> = { admin: 6, volunteer: 4, reporter: 4 }
@@ -15,6 +15,9 @@ type Pins = { salt: string; hash: Partial<Record<Role, string>> }
 
 const hashPin = async (pin: string, salt: string) =>
   (await promisify(scrypt)(pin, salt, 32)) as Buffer
+
+/** 열쇠는 기기에만 있고 DB 에는 해시만 둔다. 무작위 32바이트라 PIN 처럼 느린 해시는 필요 없다 */
+const keyOf = (token: unknown) => createHash('sha256').update(String(token)).digest('hex')
 
 /** 공유기 안쪽 주소인지(사설 IPv4) */
 export const isLan = (ip = '') =>
@@ -35,10 +38,16 @@ export function createAccess(db: Db) {
     salt: randomBytes(16).toString('hex'),
     hash: {},
   }
-  // shortcut: 세션은 메모리에만 있어 앱을 다시 켜면 PIN 을 다시 넣는다. 불편하면 DB 에 저장한다
-  const sessions = new Map<string, Session>()
+  const alive = (s: Session) => Date.now() - s.at < SESSION_MS
+  /** 열쇠의 해시(keyOf)마다 */
+  const sessions = new Map<string, Session>(
+    (JSON.parse(db.getSetting('sessions') ?? '[]') as [string, Session][]).filter(
+      ([, s]) => alive(s) && pins.hash[s.role],
+    ),
+  )
+  const store = () => db.setSetting('sessions', JSON.stringify([...sessions]))
   const tries = new Map<string, { count: number; at: number }>()
-  let lastId = 0
+  let lastId = Math.max(0, ...[...sessions.values()].map((s) => s.id))
 
   const roleOf = async (pin: string): Promise<Role | undefined> => {
     const h = await hashPin(pin, pins.salt)
@@ -47,9 +56,9 @@ export function createAccess(db: Db) {
     )
   }
   const drop = (test: (s: Session) => boolean) => {
-    for (const [token, s] of sessions) if (test(s)) sessions.delete(token)
+    for (const [key, s] of sessions) if (test(s)) sessions.delete(key)
+    store()
   }
-  const alive = (s: Session) => Date.now() - s.at < SESSION_MS
 
   return {
     roles: () => Object.keys(pins.hash) as Role[],
@@ -67,8 +76,9 @@ export function createAccess(db: Db) {
         if (used && used !== role) throw new Error(`${ROLES[used]}와 다른 PIN을 써 주세요.`)
         pins.hash[role] = (await hashPin(pin, pins.salt)).toString('hex')
       }
-      db.setSetting('pins', JSON.stringify(pins))
+      // 그사이 꺼져도 옛 PIN 으로 들어온 기기가 남지 않게 먼저 끊는다
       drop((s) => s.role === role)
+      db.setSetting('pins', JSON.stringify(pins))
     },
 
     async login(ip: string, rawName: unknown, pin: unknown) {
@@ -95,12 +105,15 @@ export function createAccess(db: Db) {
       for (let n = 2; used.includes(unique); n++) unique = `${name} ${n}`
       const token = randomBytes(32).toString('base64url')
       const session: Session = { id: ++lastId, name: unique, role, ip, at: Date.now() }
-      sessions.set(token, session)
+      sessions.set(keyOf(token), session)
+      store()
       return { token, session }
     },
-    resume(token: unknown): Session | undefined {
-      const s = sessions.get(String(token))
-      return s && alive(s) ? s : undefined
+    resume(token: unknown, ip: string): Session | undefined {
+      const s = sessions.get(keyOf(token))
+      if (!s || !alive(s)) return
+      s.ip = ip // 공유기가 주소를 바꿔 주기도 한다
+      return s
     },
     kick: (id: number) => drop((s) => s.id === id),
   }

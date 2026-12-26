@@ -6,6 +6,25 @@ import { api, ask, toast, tryCall, useStore } from './store.ts'
 const when = (at: number) =>
   new Date(at).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })
 
+/** 지난번 사람이 남긴 말. 점검 탭을 열면 맨 먼저 보인다 */
+export function LastNext() {
+  const last = useStore((s) => s.shared.lastNext)
+  // 이름을 뺀 원격 지원에는 글이 비어서 온다
+  if (!last?.next) return null
+  const day = new Date(`${last.day}T00:00`).toLocaleDateString('ko-KR', {
+    month: 'long',
+    day: 'numeric',
+    weekday: 'long',
+  })
+  return (
+    <section className="card">
+      <h3>지난번에 남긴 말</h3>
+      <p className="handover">{last.next}</p>
+      <small className="dim">{day}에 적음 · 새로 남기면 바뀝니다</small>
+    </section>
+  )
+}
+
 export function Precheck() {
   const admin = useStore((s) => s.me?.role === 'admin')
   const ready = useStore((s) => s.online && s.status?.phase === 'ready')
@@ -35,14 +54,14 @@ export function Precheck() {
             disabled={!ready}
             onClick={async () => {
               const yes = await ask(
-                '지금 게인을 기준으로 저장합니다. 소리가 잘 맞을 때 누르세요. 전에 저장한 기준은 지워집니다.',
+                '지금 게인, 페이더, 뮤트, 보내는 양을 기준으로 저장합니다. 소리가 잘 맞을 때 누르세요. 전에 저장한 기준은 지워집니다.',
               )
-              if (!yes || (await tryCall(api.saveGains().then(() => true))) !== true) return
-              toast('지금 게인을 기준으로 저장했습니다.')
+              if (!yes || (await tryCall(api.saveBase().then(() => true))) !== true) return
+              toast('지금 상태를 기준으로 저장했습니다.')
               if (result) void run()
             }}
           >
-            지금 게인을 기준으로 저장
+            지금 상태를 기준으로 저장
           </button>
         )}
       </div>
@@ -75,8 +94,8 @@ export function Precheck() {
           )}
           <p className="dim">
             {result.baseAt
-              ? `게인은 ${when(result.baseAt)}에 저장한 기준과 견줬습니다.`
-              : '게인 기준이 없어 게인은 견주지 않았습니다. 소리가 잘 맞을 때 관리자가 기준을 저장해 주세요.'}
+              ? `${when(result.baseAt)}에 저장한 기준과 견줬습니다.${result.gainsOnly ? ' 전에 저장한 기준이라 게인만 봤습니다. 소리가 잘 맞을 때 관리자가 다시 저장하면 페이더·뮤트·보내는 양도 견줍니다.' : ''}`
+              : '기준이 없어 달라진 것은 견주지 않았습니다. 소리가 잘 맞을 때 관리자가 기준을 저장해 주세요.'}
           </p>
         </div>
       )}
@@ -132,8 +151,8 @@ export function Checklist() {
       <Note kind="note" label="특이사항" example="예: 무선 2번이 가끔 끊겼습니다." />
       <Note kind="next" label="다음 사람에게" example="예: 건전지가 두 개 남았습니다." />
       <p className="dim">
-        이음길을 함께 쓰면 체크 결과와 적은 글이 예배 요약에 들어갑니다. 적은 글도 날이 바뀌면
-        비워집니다.
+        이음길을 함께 쓰면 체크 결과와 적은 글이 예배 요약에 들어갑니다. 날이 바뀌면 칸은 비워지고,
+        「다음 사람에게」는 이 화면 맨 위에 보입니다.
       </p>
     </section>
   )

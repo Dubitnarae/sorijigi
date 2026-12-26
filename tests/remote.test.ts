@@ -218,6 +218,35 @@ test('어느 기기에서 체크해도 한곳에 모이고, 껐다 켜도 남고
   expect(pc.seen.shared!.notes).toEqual({ note: '', next: '' })
 }, 15_000)
 
+test('「다음 사람에게」는 다음에 쓰는 날 보이고, 새로 남길 때까지 이어진다', async () => {
+  const DAY = 86_400_000
+  const start = Date.now()
+  const go = async (days: number) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: start + days * DAY })
+    server.close()
+    await boot()
+    return pc.seen.shared!
+  }
+  const day = (days: number) => new Date(start + days * DAY).toLocaleDateString('sv')
+  expect(pc.seen.shared!.lastNext).toBeNull()
+  await pc.call('saveNote', 'next', '건전지 두 개 남음')
+  // 적은 날에는 적은 칸에만 보인다
+  await vi.waitFor(() => expect(pc.seen.shared!.notes.next).toBe('건전지 두 개 남음'))
+  expect(pc.seen.shared!.lastNext).toBeNull()
+
+  const first = { day: day(0), next: '건전지 두 개 남음' }
+  expect(await go(7)).toMatchObject({ lastNext: first, notes: { next: '' }, checks: {} })
+  // 그날 체크하고 글을 적어도 지난 말은 남는다
+  await pc.call('check', 'power-amp', true)
+  await pc.call('saveNote', 'note', '무선 2번 끊김')
+  await vi.waitFor(() => expect(pc.seen.shared!.notes.note).toBe('무선 2번 끊김'))
+  expect(pc.seen.shared!.lastNext).toEqual(first)
+  // 새로 남긴 말이 없으면 앞의 것이 이어진다
+  expect((await go(14)).lastNext).toEqual(first)
+  await pc.call('saveNote', 'next', '건전지 샀음')
+  expect((await go(21)).lastNext).toEqual({ day: day(14), next: '건전지 샀음' })
+}, 15_000)
+
 test('PIN 없이는 아무것도 볼 수 없고, 5번 틀리면 잠긴다', async () => {
   const x = await open(server.remoteURL()!)
   expect((await x.call('change', [{ address: FADER, value: 1 }])).error).toContain('PIN을 먼저')
@@ -241,7 +270,7 @@ test('사이에 맞는 PIN을 넣어도 틀린 횟수는 그대로 센다', asyn
   expect(await wrong()).toContain('1분')
 })
 
-test('다시 들어올 때는 PIN이 필요 없고, 12시간이 지나거나 끊으면 끝난다', async () => {
+test('다시 들어올 때는 PIN이 필요 없고, 30일이 지나거나 끊으면 끝난다', async () => {
   const a = await tablet('앞 태블릿', HELPER)
   const twin = await tablet('앞 태블릿', HELPER)
   const pretender = await tablet('방송실 PC', HELPER)
@@ -261,10 +290,56 @@ test('다시 들어올 때는 PIN이 필요 없고, 12시간이 지나거나 끊
   await vi.waitFor(() => expect(twin.seen.closed).toBe(4001))
 
   const admin = await tablet('관리자 폰', ADMIN)
-  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 12 * 3600_000 })
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 30 * 86_400_000 })
   void admin.call('history')
   await vi.waitFor(() => expect(admin.seen.closed).toBe(4001))
 })
+
+test('로그인은 껐다 켜도 이어지고, 끊기·나가기·PIN 바꾸기·30일은 껐다 켠 뒤에도 지켜진다', async () => {
+  const resume = async (token: string) => {
+    const t = await open(server.remoteURL()!)
+    return { ...t, ok: (await t.call('resume', token)).value as boolean }
+  }
+  const restart = async () => {
+    server.close()
+    await boot()
+  }
+  const a = await tablet('앞 태블릿', HELPER)
+  const kicked = await tablet('잃어버린 폰', HELPER)
+  const left = await tablet('나간 폰', HELPER)
+  const admin = await tablet('관리자 폰', ADMIN)
+  await vi.waitFor(() => expect(pc.seen.remote!.devices).toHaveLength(4))
+  await pc.call('kick', pc.seen.remote!.devices.find((d) => d.name === '잃어버린 폰')!.id)
+  void left.call('logout')
+  await vi.waitFor(() => expect(left.seen.closed).toBe(4001))
+  // 저장한 것만 보고는 들어올 수 없다
+  const saved = db.getSetting('sessions')!
+  for (const t of [a, kicked, left, admin]) expect(saved).not.toContain(t.token)
+
+  await restart()
+  const back = await resume(a.token)
+  expect(back.ok).toBe(true)
+  expect(back.seen.me).toEqual({ name: '앞 태블릿', role: 'volunteer', local: false })
+  for (const t of [kicked, left]) expect((await resume(t.token)).ok).toBe(false)
+  for (const [key] of JSON.parse(db.getSetting('sessions')!))
+    expect((await resume(key)).ok).toBe(false)
+  // 껐다 켠 뒤에 들어온 기기와 번호나 이름이 겹치면 엉뚱한 기기를 끊게 된다
+  const twin = await tablet('앞 태블릿', HELPER)
+  expect(twin.seen.me!.name).toBe('앞 태블릿 2')
+  await vi.waitFor(() => expect(pc.seen.remote!.devices).toHaveLength(3))
+  expect(new Set(pc.seen.remote!.devices.map((d) => d.id)).size).toBe(3)
+
+  await pc.call('savePin', 'volunteer', '8642')
+  await vi.waitFor(() => expect(back.seen.closed).toBe(4001))
+  await restart()
+  expect((await resume(a.token)).ok).toBe(false)
+  expect((await resume(admin.token)).ok).toBe(true)
+
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 30 * 86_400_000 })
+  await restart()
+  expect((await resume(admin.token)).ok).toBe(false)
+  expect(pc.seen.remote!.devices).toEqual([])
+}, 20_000)
 
 test('API 키와 PIN, 원격 켜기는 PC 에서만, 나머지 설정은 원격 관리자도 할 수 있다', async () => {
   const admin = await tablet('관리자 폰', ADMIN)

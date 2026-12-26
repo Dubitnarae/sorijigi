@@ -2,6 +2,7 @@
 // 입력은 AI 가 쓴 것이라 형식이 틀릴 수 있으므로 하나하나 확인한다.
 import { label, valueText } from '../../../../packages/shared/labels.ts'
 import {
+  busPair,
   guessKind,
   headamp,
   headampOf,
@@ -50,6 +51,10 @@ const STRIPS = [
   ...Array.from({ length: 8 }, (_, i) => `dca/${i + 1}`),
 ]
 const FOUND_MAX = 10
+/** 거의 내려가 있던 것을 올릴 때는 적어도 QUIET_DB 보다 이만큼은 커야 들린다 */
+const HEARD_DB = 2
+/** 그때 AI 에게 권하는 폭 */
+const LIFT_DB = 6
 
 /** 채널 맵의 이름을 믹서 이름 대신 넣는다. 이름을 숨기는 설정이면 모두 비운다 */
 export function naming(values: Values, strips: StripInfo[], hide: boolean): Values {
@@ -183,22 +188,41 @@ const str = (description: string) => ({ type: 'string', description })
 export type Draft = Pick<ProposalOption, 'title' | 'reason' | 'effect'> & {
   items: { address: string; value: Value }[]
 }
+/** 짝지은 버스의 페이더와 뮤트는 믹서가 같이 움직이므로 카드에도 둘 다 넣는다. 서로 다른 값이면 먼저 적은 쪽을 따른다 */
+function withPairs(values: Values, items: Draft['items']): Draft['items'] {
+  const added = new Set<string>()
+  return items.flatMap((i) => {
+    if (added.has(i.address)) return []
+    const [, bus, leaf] = i.address.match(/^\/(bus\/\d\d)\/mix\/(fader|on)$/) ?? []
+    const other = bus && busPair(values, bus)
+    if (!other) return [i]
+    const address = `/${other}/mix/${leaf}`
+    added.add(address)
+    return [i, { address, value: i.value }]
+  })
+}
 /** 안전 규칙을 통과하면 카드 한 장, 걸리면 이유(rule 은 주소로 적은 AI 용) */
 export async function makeOption(
   c: Context,
   { title, reason, effect, items }: Draft,
 ): Promise<ProposalOption | { refused: string; rule?: string }> {
-  const r = await c.engine.review({ who: c.who, source: 'proposal', items })
+  const r = await c.engine.review({
+    who: c.who,
+    source: 'proposal',
+    items: withPairs(c.values, items),
+  })
   if (!r.ok) return { refused: r.text, rule: r.rule }
   if (!r.items.length) return { refused: '이미 그 값이라 바뀌는 것이 없습니다.' }
   // 한도는 지켰지만 올려도 들리지 않는 제안은 사람을 헷갈리게 할 뿐이다
-  const faint = r.items.find(
-    ({ address, before, after }) =>
-      ['fader', 'group', 'send'].includes(kindOf(address)!) && after > before && +after <= QUIET_DB,
-  )
-  if (faint) {
-    const why = `${round(faint.after)} dB로 올려도 거의 들리지 않습니다. ${QUIET_DB} dB까지 올리는 것은 한도로 세지 않으니 ${QUIET_DB} dB보다 크게 정하세요.`
-    return { refused: why, rule: `${faint.address}: ${why}` }
+  for (const { address, before, after } of r.items) {
+    const kind = kindOf(address)
+    if ((kind !== 'fader' && kind !== 'group' && kind !== 'send') || after <= before) continue
+    const most = c.engine.once(kind)
+    // 0.3 은 믹서 눈금 반올림
+    const enough = QUIET_DB + Math.min(HEARD_DB, most) - 0.3
+    if (+after > QUIET_DB && (+after >= enough || +before > QUIET_DB - HEARD_DB)) continue
+    const why = `${round(after)} dB로 올려도 거의 들리지 않습니다. ${QUIET_DB} dB까지 올리는 것은 한도로 세지 않으니 ${QUIET_DB + Math.min(LIFT_DB, most)} dB로 정하세요.`
+    return { refused: why, rule: `${address}: ${why}` }
   }
   return {
     title,

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { StripInfo, Values } from '../packages/shared/mixer.ts'
 import { X32Client } from '../apps/desktop/src/mixer/client.ts'
-import { gainsIn, precheck } from '../apps/desktop/src/state/precheck.ts'
+import { baseIn, precheck } from '../apps/desktop/src/state/precheck.ts'
 import { startSim, type Sim } from '../tools/x32-sim/sim.ts'
 
 let sim: Sim
@@ -33,7 +33,7 @@ const texts = (v: Values, strips: StripInfo[] = [], base?: Values) =>
   precheck(v, strips, base).map((f) => `${f.bad ? '!' : '-'} ${f.text}`)
 
 test('이상이 없으면 아무것도 없다', () => {
-  expect(texts(values(), [], gainsIn(values()))).toEqual([])
+  expect(texts(values(), [], baseIn(values()))).toEqual([])
 })
 
 test('메인, 뮤트 그룹, DCA 가 꺼진 것을 묶인 채널과 함께 알린다', () => {
@@ -67,13 +67,92 @@ test('방송과 모니터 버스만 보고, 다른 버스와 테라스 매트릭
 })
 
 test('기준보다 6 dB 넘게 달라진 게인만 알린다', () => {
-  const base = gainsIn(values())
+  const base = baseIn(values())
   const now = values({ '/headamp/000/gain': 31, '/headamp/001/gain': 30, '/ch/03/preamp/trim': -7 })
   const found = texts(now, [], base)
   expect(found).toHaveLength(2)
   expect(found[0]).toMatch(/채널 1 설교 입력 게인: 기준보다 6.0 dB 높습니다/)
   expect(found[1]).toMatch(/채널 3 .*7.0 dB 낮습니다/)
   expect(texts(now)).toEqual([])
+})
+
+test('기준에서 켜고 끈 것이 달라지면 알리고, 이미 알린 것과 기준에서도 꺼져 있던 것은 빼놓는다', () => {
+  const base = baseIn(
+    values({
+      '/ch/02/mix/on': false,
+      '/ch/06/mix/on': false,
+      '/config/mute/3': true,
+      '/ch/07/grp/mute': 4,
+    }),
+  )
+  const now = values({
+    '/ch/01/mix/on': false,
+    '/ch/06/mix/on': false,
+    '/ch/07/grp/mute': 4,
+    '/main/st/mix/on': false,
+  })
+  const found = texts(now, [], base)
+  expect(found).toHaveLength(5)
+  expect(found[0]).toContain('메인 소리가 꺼져')
+  expect(found[1]).toMatch(/^! 기준에서는 켜져 있었는데 꺼진 것: 채널 1 설교$/)
+  expect(found[2]).toMatch(/^! 기준에서는 꺼져 있었는데 켜진 것: 채널 2 [^,]*$/)
+  expect(found[3]).toMatch(/^! 뮤트 그룹 3: .*풀려/)
+  // 기준에서도 꺼져 있던 6번만 참고로 남는다
+  expect(found[4]).toMatch(/^- 채널 뮤트: 채널 6 [^,]*$/)
+})
+
+test('기준보다 6 dB 넘게 움직인 페이더를 알리되, 거의 안 들리는 곳에서 움직인 것은 뺀다', () => {
+  const base = baseIn(values({ '/ch/05/mix/fader': -90, '/ch/06/mix/on': false }))
+  const now = values({
+    '/ch/01/mix/fader': -90,
+    '/ch/03/mix/fader': 7,
+    '/ch/04/mix/fader': -5,
+    '/ch/05/mix/fader': -40,
+    '/ch/06/mix/on': false,
+    '/ch/06/mix/fader': -20,
+    '/main/st/mix/fader': -7,
+  })
+  expect(texts(now, [], base)).toEqual([
+    '! 기준보다 페이더가 낮은 것: 메인(0 → -7 dB), 채널 1 설교(0 → -∞ dB)',
+    expect.stringMatching(/^! 기준보다 페이더가 높은 것: 채널 3 [^,]*\(0 → \+7 dB\)$/),
+    expect.stringMatching(/^- 채널 뮤트: 채널 6/),
+  ])
+})
+
+test('모니터와 방송으로 보내는 양을 기준과 견주고, 짝지은 버스는 한 줄로 묶는다', () => {
+  const strips = [
+    strip('bus/01', '목회자', '모니터'),
+    strip('bus/11', '방송', '방송 송출'),
+    strip('bus/12', '방송', '방송 송출'),
+    strip('bus/07', '싱어 묶음', '기타'),
+  ]
+  const sends = (level: number, buses = ['01', '07', '11', '12']) =>
+    Object.fromEntries(
+      buses.flatMap((b) => [
+        [`/ch/01/mix/${b}/level`, level],
+        [`/ch/01/mix/${b}/on`, true],
+      ]),
+    )
+  const link = { '/config/buslink/11-12': true }
+  const base = baseIn(values({ ...link, ...sends(-5) }))
+  expect(texts(values({ ...link, ...sends(-5) }), strips, base)).toEqual([])
+  expect(texts(values({ ...link, ...sends(-15) }), strips, base)).toEqual([
+    '! 버스 1 목회자(모니터): 보내는 양이 기준과 다릅니다. 채널 1 설교(-5 → -15 dB)',
+    '! 버스 11·12(방송 송출): 보내는 양이 기준과 다릅니다. 채널 1 설교(-5 → -15 dB)',
+  ])
+  // 보내기를 끈 것도 소리가 안 가는 것으로 본다
+  const cut = values({ ...link, ...sends(-5), '/ch/01/mix/01/on': false })
+  expect(texts(cut, strips, base)).toEqual([
+    '! 버스 1 목회자(모니터): 보내는 양이 기준과 다릅니다. 채널 1 설교(-5 → -∞ dB)',
+  ])
+})
+
+test('게인만 든 옛 기준으로는 게인만 견준다', () => {
+  const gains = Object.fromEntries(
+    Object.entries(baseIn(values())).filter(([a]) => /gain$|trim$/.test(a)),
+  )
+  const now = values({ '/headamp/000/gain': 40, '/ch/03/mix/fader': -20 })
+  expect(texts(now, [], gains)).toEqual([expect.stringContaining('입력 게인')])
 })
 
 test('채널 뮤트는 참고로만 알리고, 종류가 기타인 토크백은 뺀다', () => {

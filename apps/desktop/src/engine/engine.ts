@@ -160,6 +160,11 @@ export class ChangeEngine {
       : refuse('믹서에 값이 제대로 들어갔는지 확인하지 못했습니다. 믹서 화면을 확인해 주세요.')
   }
 
+  /** 지금 한 번에 바꿀 수 있는 dB */
+  once(kind: keyof Limits) {
+    return this.#deps.limits()[kind][this.service ? 1 : 0]
+  }
+
   verdict(req: Pick<Request, 'who' | 'source'>, address: string, to: Value, now: Value): Verdict {
     return check({
       address,

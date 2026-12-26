@@ -22,6 +22,7 @@ import {
   type Checks,
   type ClientMessage,
   type Handover,
+  type LastNext,
   type Me,
   type MeterFrame,
   type MixerStatus,
@@ -45,7 +46,7 @@ import { readScene } from '../mixer/scene.ts'
 import { discover } from '../mixer/discover.ts'
 import { Analysis } from '../state/analysis.ts'
 import { config } from '../state/config.ts'
-import { gainsIn, precheck } from '../state/precheck.ts'
+import { baseIn, gainsOnly, precheck } from '../state/precheck.ts'
 import { ServiceMode } from '../state/service.ts'
 import { summarize } from '../state/summary.ts'
 import { naming, TOOLS } from '../ai/tools.ts'
@@ -637,8 +638,17 @@ export async function startServer({
     const { items = {}, note = '', next = '' } = fits ? saved : {}
     return { items, note, next }
   }
+  /** 지난번에 남긴 말. 그 뒤로 새로 남긴 말이 없으면 더 앞의 것이 이어진다 */
+  function lastNext(): LastNext | null {
+    const saved = JSON.parse(db.getSetting('checks') ?? 'null')
+    if (saved?.next && saved.day !== today()) return { day: saved.day, next: saved.next }
+    return saved?.last ?? null
+  }
   function savePrep(change: Partial<{ items: Checks } & Notes>) {
-    db.setSetting('checks', JSON.stringify({ day: today(), ...prep(), ...change }))
+    db.setSetting(
+      'checks',
+      JSON.stringify({ day: today(), last: lastNext(), ...prep(), ...change }),
+    )
     broadcast({ t: 'shared', shared: shared() })
   }
   const shared = (): Shared => {
@@ -655,6 +665,7 @@ export async function startServer({
       aiKeys: assistant.keys(),
       checks: items,
       notes,
+      lastNext: lastNext(),
     }
   }
   const adminOnly = (who: Me) => {
@@ -667,6 +678,7 @@ export async function startServer({
   async function checkNow(): Promise<Precheck> {
     if (client?.status.phase !== 'ready') throw new Error('믹서와 연결된 뒤에 점검할 수 있습니다.')
     const scene = await client.scene()
+    // gains 라는 이름은 게인만 저장하던 v0.13 까지의 것과 같이 읽으려고 그대로 둔다
     const base: { at: number; gains: Values } | null = JSON.parse(
       db.getSetting('gainBase') ?? 'null',
     )
@@ -674,6 +686,7 @@ export async function startServer({
     return {
       scene,
       baseAt: base?.at ?? null,
+      gainsOnly: !!base && gainsOnly(base.gains),
       findings: precheck(values, settings.strips(), base?.gains),
     }
   }
@@ -817,9 +830,9 @@ export async function startServer({
       if (kind !== 'note' && kind !== 'next') throw new Error('모르는 항목입니다.')
       savePrep({ [kind]: String(text).trim().slice(0, NOTE_MAX) })
     },
-    saveGains(who) {
+    saveBase(who) {
       adminOnly(who)
-      const gains = gainsIn(engine.current())
+      const gains = baseIn(engine.current())
       db.setSetting('gainBase', JSON.stringify({ at: Date.now(), gains }))
     },
     presets: () => settings.presets(),
@@ -1057,7 +1070,7 @@ export async function startServer({
       return true
     }
     if (name === 'resume') {
-      const s = access.resume(args[0])
+      const s = access.resume(args[0], peer.ip)
       if (s) welcome(peer, { name: s.name, role: s.role, local: false }, s)
       return !!s
     }

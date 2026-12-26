@@ -2,6 +2,7 @@
 // 카드는 AI 제안과 똑같이 안전 규칙을 거치고, 사람이 눌러야 적용된다.
 import { stripName } from '../../../../packages/shared/labels.ts'
 import {
+  busPair,
   headamp,
   headampOf,
   mutedBy,
@@ -429,14 +430,8 @@ export async function diagnose(
     // 스테레오로 짝지은 왼쪽·오른쪽은 한 카드로 묶는다
     const groups: string[][] = []
     for (const { id } of out) {
-      const left = `bus/${two(number(id) - 1)}`
       const last = groups.at(-1)
-      if (
-        id.startsWith('bus') &&
-        last?.[0] === left &&
-        values[`/config/buslink/${number(id) - 1}-${number(id)}`] === true
-      )
-        last.push(id)
+      if (last && last[0] === busPair(values, id)) last.push(id)
       else groups.push([id])
     }
     const SAYS = {

@@ -240,6 +240,53 @@ test('올려도 들리지 않는 제안은 돌려보내고, 들릴 만큼 올리
   expect((await ask()).proposal!.options[0].items[0].to).toBeCloseTo(-32, 0)
 })
 
+test('거의 내려가 있던 페이더를 겨우 들릴까 말까 한 값으로 올리면 정할 값을 알려 돌려보낸다', async () => {
+  sim.set(VOCAL, -60)
+  sim.set('/ch/05/mix/fader', -31)
+  await use()
+  brain = (turn) => card([{ address: VOCAL, value: turn === 1 ? '-29.98' : '-24' }])
+  await vi.waitFor(async () =>
+    expect((await ask()).proposal!.options[0].items[0]).toMatchObject({
+      from: expect.closeTo(-60, 0),
+      to: expect.closeTo(-24, 0),
+    }),
+  )
+  expect(JSON.stringify(ai.requests.at(-1)!.results)).toContain('-24 dB로 정하세요')
+  // 원래 그 근처였으면 조금만 올려도 된다
+  brain = () => card([{ address: '/ch/05/mix/fader', value: '-29' }])
+  expect((await ask()).proposal!.options[0].items[0].to).toBeCloseTo(-29, 0)
+})
+
+test('짝지은 버스는 한쪽만 말해도 두 쪽을 같은 값으로 카드에 넣고 같이 되돌린다', async () => {
+  const [left, right] = ['/bus/11/mix/fader', '/bus/12/mix/fader']
+  const items = async () =>
+    (await ask()).proposal!.options[0].items.map((i) => [i.address, Math.round(+i.to)])
+  await use()
+  brain = () => card([{ address: right, value: '2' }])
+  expect(await items()).toEqual([[right, 2]])
+  sim.set('/config/buslink/11-12', true)
+  await new Promise((r) => setTimeout(r, 100))
+  expect(await items()).toEqual([
+    [right, 2],
+    [left, 2],
+  ])
+  // 서로 다른 값을 적었으면 먼저 적은 쪽을 따른다
+  brain = () =>
+    card([
+      { address: left, value: '1' },
+      { address: right, value: '2' },
+    ])
+  expect(await items()).toEqual([
+    [left, 1],
+    [right, 1],
+  ])
+  const { id } = last()
+  expect((await call('applyProposal', id, 0, false)).value.ok).toBe(true)
+  for (const a of [left, right]) expect(sim.get(a)).toBeCloseTo(1, 1)
+  expect((await call('undo', last().proposal!.log)).value.ok).toBe(true)
+  for (const a of [left, right]) expect(sim.get(a)).toBeCloseTo(0, 1)
+})
+
 test('카드가 뜬 뒤 같은 값이 바뀌면 만료되고, 다른 값이 바뀌면 그대로다', async () => {
   await use()
   const { id } = await ask()

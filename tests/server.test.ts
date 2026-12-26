@@ -165,7 +165,7 @@ test('화면 파일은 화면 폴더 안에서만 찾는다', () => {
     expect(uiFile(ui, bad, win32)).toBeUndefined()
 })
 
-test('예배 전 점검은 저장한 게인과 견주고 믹서에 쓰지 않는다', async () => {
+test('예배 전 점검은 저장한 기준과 견주고 믹서에 쓰지 않는다', async () => {
   db.setSetting('mixerIp', '127.0.0.1')
   await start()
   const { seen, call } = await join1()
@@ -173,13 +173,22 @@ test('예배 전 점검은 저장한 게인과 견주고 믹서에 쓰지 않는
   expect((await call('precheck')).value).toEqual({
     scene: '00 가상 믹서',
     baseAt: null,
+    gainsOnly: false,
     findings: [],
   })
-  await call('saveGains')
+  await call('saveBase')
+  sim.set('/ch/03/mix/fader', -20)
   sim.set('/headamp/000/gain', 40)
   await vi.waitFor(() => expect(seen.values['/headamp/000/gain']).toBeCloseTo(40, 1))
   const { value } = await call('precheck')
   expect(value.baseAt).toBeGreaterThan(0)
-  expect(value.findings).toHaveLength(1)
+  expect(value.gainsOnly).toBe(false)
+  expect(value.findings).toHaveLength(2)
+  // v0.13 까지 저장한 기준에는 게인만 있다
+  const gains = { '/headamp/000/gain': 20 }
+  db.setSetting('gainBase', JSON.stringify({ at: 1, gains }))
+  const old = (await call('precheck')).value
+  expect(old).toMatchObject({ baseAt: 1, gainsOnly: true })
+  expect(old.findings).toHaveLength(1)
   expect(sim.writes).toEqual([])
 })

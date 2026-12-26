@@ -179,7 +179,8 @@ test('이름은 고른 때에만 나간다', async () => {
   const items = { 'power-amp': { who: '박봉사자', at: 1 } }
   const notes = { note: '최봉사자가 늦음', next: '정봉사자에게 열쇠' }
   const day = new Date().toLocaleDateString('sv')
-  db.setSetting('checks', JSON.stringify({ day, items, ...notes }))
+  const last = { day: '2026-12-20', next: '한봉사자가 열쇠를 가짐' }
+  db.setSetting('checks', JSON.stringify({ day, items, ...notes, last }))
   const hidden = await begin()
   const dev = await open(hidden.url)
   await dev.call('resume', hidden.key)
@@ -193,7 +194,8 @@ test('이름은 고른 때에만 나간다', async () => {
   for (const text of [dev.seen.raw, JSON.stringify(report.body), JSON.stringify(found.body)])
     expect(text).not.toContain(NAME)
   expect(dev.seen.raw).toContain('power-amp')
-  for (const name of ['박봉사자', '최봉사자', '정봉사자']) expect(dev.seen.raw).not.toContain(name)
+  for (const name of ['박봉사자', '최봉사자', '정봉사자', '한봉사자'])
+    expect(dev.seen.raw).not.toContain(name)
   await pc.call('stopSupport')
   const shown = await begin(true)
   expect(shown.key).not.toBe(hidden.key)

@@ -93,13 +93,21 @@ export type ChangeResult =
   { ok: true; entry: LogEntry | null } | { ok: false; need: 'confirm' | 'no'; text: string }
 /** 예배 전 점검에서 찾은 것. bad 가 아니면 알아 두면 되는 것 */
 export type Finding = { bad: boolean; text: string }
-/** scene 은 마지막으로 부른 씬(읽지 못하면 빈 글), baseAt 은 게인 기준을 저장한 때 */
-export type Precheck = { scene: string; baseAt: number | null; findings: Finding[] }
+/** scene 은 마지막으로 부른 씬(읽지 못하면 빈 글), baseAt 은 기준을 저장한 때.
+ *  gainsOnly 는 게인만 저장하던 v0.13 까지의 기준이라 나머지는 견주지 못했다는 뜻 */
+export type Precheck = {
+  scene: string
+  baseAt: number | null
+  gainsOnly: boolean
+  findings: Finding[]
+}
 /** 체크한 항목 id 마다 누가 언제 했는지 */
 export type Checks = Record<string, { who: string; at: number }>
 /** 체크리스트 아래에 적는 글. note 는 특이사항, next 는 다음 사람에게 */
 export type Notes = { note: string; next: string }
 export const NOTE_MAX = 500
+/** 지난번에 적은 「다음 사람에게」. day 는 적은 날(2026-12-27) */
+export type LastNext = { day: string; next: string }
 export type Snapshot = { id: number; at: number; reason: string }
 /** 프리셋에 담는 범위 */
 export const SCOPES = {
@@ -198,8 +206,8 @@ export type Api = {
   check: (id: string, on: boolean) => void
   /** 특이사항이나 「다음 사람에게」를 고쳐 적는다. 빈 글이면 지운다 */
   saveNote: (kind: keyof Notes, text: string) => void
-  /** 지금 게인을 예배 전 점검의 기준으로 저장한다 */
-  saveGains: () => void
+  /** 지금 상태를 예배 전 점검의 기준으로 저장한다 */
+  saveBase: () => void
   presets: () => Preset[]
   /** 같은 이름이 있으면 덮어쓴다 */
   savePreset: (name: string, scope: Scope) => void
@@ -346,6 +354,8 @@ export type Shared = {
   checks: Checks
   /** 오늘 적은 특이사항과 「다음 사람에게」. 체크와 함께 비운다 */
   notes: Notes
+  /** 오늘 말고 가장 최근에 남긴 「다음 사람에게」 */
+  lastNext: LastNext | null
 }
 
 /** 서버 → 화면 */
@@ -397,6 +407,15 @@ export function headampOf(values: Values, ch: number): number | undefined {
 export const headampUsers = (values: Values, n: number) =>
   Array.from({ length: 32 }, (_, i) => i + 1).filter((c) => headampOf(values, c) === n)
 export const headamp = (n: number) => `/headamp/${String(n).padStart(3, '0')}`
+
+/** 스테레오로 짝지은 버스의 다른 쪽(bus/11 ↔ bus/12). 짝짓지 않았으면 undefined */
+export function busPair(values: Values, id: string): string | undefined {
+  const n = Number(id.match(/^bus\/(\d\d)$/)?.[1])
+  if (!n) return
+  const left = n % 2 ? n : n - 1
+  if (values[`/config/buslink/${left}-${left + 1}`] !== true) return
+  return `bus/${two(n === left ? left + 1 : left)}`
+}
 
 /** 채널이 소리 나지 않는 이유. 채널 자체 뮤트 말고도 DCA 와 뮤트 그룹이 끌 수 있다 */
 export function mutedBy(values: Values, ch: number): string[] {
