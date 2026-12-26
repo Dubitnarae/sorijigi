@@ -98,6 +98,11 @@ export function onMeters(l: (m: MeterFrame) => void) {
 const calls = new Map<number, { done: (v: never) => void; fail: (e: Error) => void }>()
 let lastId = 0
 let ws: WebSocket
+let beat: number | undefined
+/** 서버에서 아무 소식이 없는 동안 1초마다 1씩 는다 */
+let quiet = 0
+const QUIET_MAX = 3
+const CONNECT_MAX = 10
 
 /** 서버 기능 부르기: api.change([...]) */
 export const api = new Proxy(
@@ -110,7 +115,7 @@ export const api = new Proxy(
           if (ws.readyState !== WebSocket.OPEN)
             return fail(new Error('프로그램과 연결이 끊겼습니다.'))
           calls.set(++lastId, { done, fail })
-          ws.send(JSON.stringify({ id: lastId, name, args }))
+          ws.send(JSON.stringify({ id: lastId, name, args, beat }))
         }),
   },
 )
@@ -148,19 +153,45 @@ function hold(address: string, name: string) {
     )
 }
 
+function lost() {
+  set({ online: false, me: null, held: {}, alerts: [] })
+  for (const c of calls.values())
+    c.fail(
+      new Error(
+        '방송실 PC의 답을 받지 못했습니다. 다시 이어지면 값을 보고, 그대로면 다시 눌러 주세요.',
+      ),
+    )
+  calls.clear()
+}
+// Wi-Fi 가 막히면 닫힘 신호도 오지 않으므로, 소식이 끊기면 스스로 끊고 새로 붙는다
+setInterval(() => {
+  if (ws.readyState === WebSocket.CLOSED) return // 곧 다시 연다
+  if (++quiet <= (ws.readyState === WebSocket.OPEN ? QUIET_MAX : CONNECT_MAX)) return
+  ws.onclose = ws.onmessage = null // 옛 연결의 늦은 신호는 듣지 않는다
+  ws.close()
+  lost()
+  open()
+}, 1000)
+// 화면이 꺼져 있던 동안 끊겼을 수 있으니 켜지면 한 번만 더 기다려 본다
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) quiet = Math.max(quiet, QUIET_MAX - 1)
+})
+
 function open() {
   const page = import.meta.env.DEV ? 'http://127.0.0.1:8932' : location.origin
   ws = new WebSocket(page.replace('http', 'ws'))
+  quiet = 0
+  beat = undefined
   ws.onclose = (e) => {
     if (e.code === ENDED) localStorage.removeItem('token')
-    set({ online: false, me: null, held: {} })
-    for (const c of calls.values()) c.fail(new Error('프로그램과 연결이 끊겼습니다.'))
-    calls.clear()
+    lost()
     setTimeout(open, 1000)
   }
   ws.onmessage = (e) => {
+    quiet = 0
     const m: ServerMessage = JSON.parse(e.data)
-    if (m.t === 'state') set({ status: m.status, values: m.values })
+    if (m.t === 'beat') beat = m.n
+    else if (m.t === 'state') set({ status: m.status, values: m.values })
     else if (m.t === 'delta')
       set({
         status: m.status ?? store.status,

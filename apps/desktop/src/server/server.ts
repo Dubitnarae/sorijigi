@@ -62,6 +62,7 @@ const REMOTE_METER_MS = 100 // 원격은 Wi-Fi 부담을 줄이려고 덜 보낸
 const REMOTE_BACKLOG = 64 * 1024 // 이만큼 밀린 기기에는 미터를 건너뛴다
 const SLOT_MS = 5000
 const PING_MS = 10_000
+const BEAT_MS = 1000
 const MAX_REPORTS = 20
 const KICKED = 4001
 const SUPPORT_MS = 3600_000
@@ -104,6 +105,9 @@ type Peer = {
 const REPORTER_CAN = new Set<keyof Api>(['report', 'logout', 'logError'])
 /** 원격 지원이 부를 수 있는 기능. 믹서를 바꾸는 것은 하나도 없다 */
 const SUPPORT_CAN = new Set<keyof Api>(['history', 'precheck', 'diagnose', 'say', 'logError'])
+/** 늦게 도착하면 버리는 기능. Wi-Fi 가 막혔다 풀릴 때 상황이 바뀐 뒤에 믹서가 바뀌지 않게 한다 */
+const MIXES = new Set<keyof Api>(['change', 'undo', 'restore', 'loadPreset', 'applyProposal'])
+const LATE_BEATS = 3
 /** 화면이 저절로 부르거나 너무 잦아 기록하지 않는 기능. 변경은 변경 이력에 남는다 */
 const QUIET = new Set<keyof Api>(['change', 'history', 'handover', 'logError'])
 
@@ -1091,6 +1095,10 @@ export async function startServer({
     }
     if (me.role === 'reporter' && !(me.support ? SUPPORT_CAN : REPORTER_CAN).has(msg.name))
       throw new Error('보기만 할 수 있는 역할입니다.')
+    if (MIXES.has(msg.name) && typeof msg.beat === 'number' && beat - msg.beat > LATE_BEATS)
+      throw new Error(
+        '연결이 끊겼다 이어져 늦게 도착했기 때문에 적용하지 않았습니다. 지금 값을 보고 다시 눌러 주세요.',
+      )
     if (msg.name === 'change') {
       const [items, confirmed] = msg.args as Parameters<Api['change']>
       const clean = items.map(({ address, value }) => ({ address: String(address), value }))
@@ -1145,6 +1153,11 @@ export async function startServer({
     welcome(peer, { name: PC_NAME, role: 'admin', local: true })
   })
 
+  let beat = 0
+  const beatTimer = setInterval(() => {
+    beat++
+    for (const p of peers) send(p.ws, { t: 'beat', n: beat })
+  }, BEAT_MS)
   const flush = setInterval(() => {
     if (!newStatus && !Object.keys(newValues).length) return
     broadcast({ t: 'delta', status: newStatus, values: newValues })
@@ -1232,6 +1245,7 @@ export async function startServer({
       closed = true
       gate?.close()
       clearInterval(flush)
+      clearInterval(beatTimer)
       clearInterval(watch)
       clearInterval(slotTimer)
       clearInterval(meterTimer)

@@ -109,6 +109,48 @@ test('여러 개를 되돌릴 때는 목록을 볼 수 있고, 막힌 것만 빼
   expect(sim.get(other)).toBeCloseTo(-12, 1)
 })
 
+test('급한 뮤트는 다른 조작이 끝나기를 기다리지 않는다', async () => {
+  const mute = async (address: string, value: Value) => {
+    const start = performance.now()
+    expect((await put(address, value)).ok).toBe(true)
+    return performance.now() - start
+  }
+  // 페이더를 확 내리는 중
+  const slow = put(FADER, -40)
+  expect(await mute('/ch/04/mix/on', false)).toBeLessThan(250)
+  expect(sim.get(FADER)).toBeGreaterThan(-39)
+  expect(await mute('/config/mute/2', true)).toBeLessThan(250)
+  expect((await slow).ok).toBe(true)
+  // 여러 개를 복원하는 중
+  const items = [5, 6, 7].map((n) => ({ address: `/ch/0${n}/mix/fader`, from: 0, to: -30 }))
+  const restore = engine.restore(admin, '복원: x', items)
+  expect(await mute('/ch/08/mix/on', false)).toBeLessThan(250)
+  expect((await restore).ok).toBe(true)
+  expect(engine.history().every((e) => e.result === 'ok')).toBe(true)
+})
+
+test('앞의 작업이 같은 채널을 켜는 중이면 뮤트는 그 뒤에 들어가 꺼진 채로 남는다', async () => {
+  sim.set('/ch/04/mix/on', false)
+  sim.set('/bus/01/mix/on', false)
+  await vi.waitFor(() => expect(client.values.get('/bus/01/mix/on')).toBe(false))
+  const items = ['/ch/04/mix/on', '/bus/01/mix/on'].map((address) => ({
+    address,
+    from: false,
+    to: true,
+  }))
+  const both = [{ address: FADER, from: 0, to: -30 }, ...items]
+  const first = engine.apply({
+    who: admin,
+    source: 'manual',
+    items: [{ address: FADER, value: 3 }],
+  })
+  const restore = engine.restore(admin, '복원: x', both) // 줄에서 기다리는 작업도 본다
+  const mutes = [put('/ch/04/mix/on', false), put('/bus/02/mix/on', false)]
+  for (const r of await Promise.all([first, restore, ...mutes])) expect(r.ok).toBe(true)
+  expect(sim.get('/ch/04/mix/on')).toBe(false)
+  expect(sim.get('/bus/02/mix/on')).toBe(false)
+})
+
 test('큰 변경은 0.5초에 걸쳐 조금씩 움직인다', async () => {
   const start = performance.now()
   await put(FADER, -20)

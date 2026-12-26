@@ -60,6 +60,12 @@ const refuse = (text: string, need: 'no' | 'confirm' = 'no'): Refusal => ({
   need,
   text,
 })
+/** 채널·버스·묶음을 끄거나 뮤트 그룹을 켜는 것 */
+const isOff = ({ address, value }: ChangeItem) =>
+  kindOf(address) === 'muteGroup' ? value === true : kindOf(address) === 'on' && value === false
+/** 짝지은 버스는 한쪽을 바꾸면 다른 쪽도 따라가므로 같은 것으로 본다 */
+const slot = (address: string) =>
+  address.replace(/^\/bus\/(\d\d)/, (_, n) => `/bus/${Math.ceil(Number(n) / 2)}`)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export class ChangeEngine {
@@ -69,6 +75,8 @@ export class ChangeEngine {
   viewOnly = false
   #deps: Deps
   #line: Promise<unknown> = Promise.resolve()
+  /** 처리 중이거나 줄에서 기다리는 작업이 만지는 것 */
+  #pending = new Set<string[]>()
   /** 주소마다 최근 30초의 변경: 언제, 바뀌기 전 값 */
   #recent = new Map<string, { at: number; before: Value }[]>()
 
@@ -76,12 +84,20 @@ export class ChangeEngine {
     this.#deps = deps
   }
 
-  /** 모든 변경은 들어온 순서대로 하나씩 처리한다 */
+  /** 모든 변경은 들어온 순서대로 하나씩 처리한다. 사람이 급히 끄는 것만 줄을 서지 않는다 */
   apply(req: Request): Promise<ChangeResult> {
-    const run = this.#line.then(() =>
-      this.#apply(req).catch((e: Error) => refuse(`바꾸지 못했습니다. ${e.message}`)),
-    )
-    this.#line = run
+    const mine = req.items.map((i) => slot(i.address))
+    // 앞의 작업이 같은 것을 만지고 있으면 그 뒤에 해야 끈 것이 다시 켜지지 않는다
+    const hurry =
+      req.source === 'manual' &&
+      req.items.every(isOff) &&
+      !mine.some((s) => [...this.#pending].some((p) => p.includes(s)))
+    this.#pending.add(mine)
+    const run = (hurry ? Promise.resolve() : this.#line)
+      .then(() => this.#apply(req))
+      .catch((e: Error) => refuse(`바꾸지 못했습니다. ${e.message}`))
+      .finally(() => this.#pending.delete(mine))
+    this.#line = Promise.all([this.#line, run])
     return run
   }
 

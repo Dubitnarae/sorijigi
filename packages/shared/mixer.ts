@@ -380,9 +380,17 @@ export type ServerMessage =
   | { t: 'update'; update: UpdateState | null }
   /** 방송실 PC 에만 보낸다 */
   | { t: 'support'; support: SupportState | null }
+  /** 1초마다 보내는 살아 있음 신호. 번호는 1씩 커진다 */
+  | { t: 'beat'; n: number }
   | { t: 'reply'; id: number; value?: unknown; error?: string }
 /** 화면 → 서버 */
-export type ClientMessage = { id: number; name: keyof Api; args: unknown[] }
+export type ClientMessage = {
+  id: number
+  name: keyof Api
+  args: unknown[]
+  /** 보낼 때 마지막으로 받은 살아 있음 신호의 번호. 기기마다 시계가 달라 시각 대신 쓴다 */
+  beat?: number
+}
 
 /** 다른 기기가 움직이는 값을 잠가 두는 시간 */
 export const HOLD_MS = 2000

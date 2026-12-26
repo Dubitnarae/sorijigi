@@ -90,9 +90,9 @@ function StatusBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   const newVersion = useStore(
     (s) => s.me?.local && !s.shared.service && s.update?.stage === 'found',
   )
-  const phase = online ? (status?.phase ?? 'none') : 'app'
+  const phase = online ? (status?.phase ?? 'none') : 'lost'
   const text = {
-    app: '프로그램과 연결이 끊겼습니다',
+    lost: '방송실 PC와 연결이 끊겼습니다',
     none: '믹서를 찾는 중입니다',
     offline: '믹서 연결 끊김 — 다시 연결하는 중',
     syncing: `믹서 상태를 읽는 중 ${Math.round((status?.progress ?? 0) * 100)}%`,
@@ -118,6 +118,7 @@ function StatusBar({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
           ))}
       </nav>
       <span role="status">{text}</span>
+      <Alerts />
       {phase === 'syncing' && <progress value={status!.progress} aria-label="읽은 정도" />}
       {phase === 'ready' && status!.missing.length > 0 && (
         <span className="warn" title={status!.missing.join('\n')}>
@@ -297,19 +298,19 @@ function Ask() {
   )
 }
 
+/** 믹서를 밀거나 가리지 않게 위쪽 줄의 남는 자리에 둔다 */
 function Alerts() {
   const alerts = useStore((s) => s.alerts)
   const values = useStore((s) => s.values)
   if (!alerts.length) return null
+  // 가장 급한 하울링부터
+  const all = alerts
+    .toSorted((a, b) => Number(b.kind === 'feedback') - Number(a.kind === 'feedback'))
+    .map((a) => (a.ch ? `${stripName(values, `ch/${two(a.ch)}`)}: ` : '') + a.text)
   return (
-    <div className="alerts" role="alert">
-      {alerts.map((a, i) => (
-        <span key={i} className={a.kind}>
-          {a.ch && `${stripName(values, `ch/${two(a.ch)}`)}: `}
-          {a.text}
-        </span>
-      ))}
-    </div>
+    <span className="alert" role="alert" title={all.join('\n')}>
+      {all.join(' · ')}
+    </span>
   )
 }
 
@@ -322,6 +323,7 @@ export function App() {
     sending: false,
   })
   const phase = useStore((s) => (s.online ? s.status?.phase : undefined))
+  const online = useStore((s) => s.online)
   const toast = useStore((s) => s.toast)
   const me = useStore((s) => s.me)
   const role = me?.role
@@ -349,7 +351,6 @@ export function App() {
         </div>
       )}
       <SupportBar />
-      <Alerts />
       <Reports onAsk={() => setTab('대화')} />
       {/* 다 읽기 전에는 만질 수 없게 한다 */}
       <div className={`with-chat ${shown === '대화' ? 'talking' : ''}`}>
@@ -373,7 +374,11 @@ export function App() {
             ) : role === 'admin' ? (
               <Connect />
             ) : (
-              <p className="page">믹서와 연결되기를 기다리는 중입니다.</p>
+              <p className="page">
+                {online
+                  ? '믹서와 연결되기를 기다리는 중입니다.'
+                  : '방송실 PC가 켜져 있는지, 이 기기의 Wi-Fi가 교회 것인지 확인해 주세요. 저절로 다시 이어집니다. 급하면 믹서를 직접 만지세요.'}
+              </p>
             ))}
           {shown === '점검' && <LineCheck />}
           {shown === '기록' && <History />}

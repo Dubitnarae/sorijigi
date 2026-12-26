@@ -48,6 +48,7 @@ async function open(url: string) {
     shared: undefined as Shared | undefined,
     remote: undefined as RemoteState | undefined,
     closed: 0,
+    beat: 0,
   }
   const waiting = new Map<number, (m: { value?: unknown; error?: string }) => void>()
   let id = 0
@@ -65,15 +66,17 @@ async function open(url: string) {
     if (m.t === 'shared') seen.shared = m.shared
     if (m.t === 'reports') seen.reports = m.reports
     if (m.t === 'remote') seen.remote = m.remote
+    if (m.t === 'beat') seen.beat = m.n
     if (m.t === 'reply') waiting.get(m.id)?.(m)
   })
   await once(ws, 'open')
-  const call = (name: string, ...args: unknown[]) =>
+  const raw = (msg: object) =>
     new Promise<{ value?: any; error?: string }>((done) => {
       waiting.set(++id, done)
-      ws.send(JSON.stringify({ id, name, args }))
+      ws.send(JSON.stringify({ id, ...msg }))
     })
-  return { ws, seen, call }
+  const call = (name: string, ...args: unknown[]) => raw({ name, args })
+  return { ws, seen, call, raw }
 }
 const tablet = async (name: string, pin: string) => {
   const t = await open(server.remoteURL()!)
@@ -152,6 +155,20 @@ test('잡고 있는 페이더는 2초 동안 다른 기기에서 잠기고, 뮤�
   expect((await pc.call('change', [{ address: main, value: -1 }])).value.text ?? '').not.toContain(
     '조작하는 중',
   )
+})
+
+test('끊겼다 이어진 뒤 늦게 도착한 조작은 적용하지 않는다', async () => {
+  const a = await tablet('앞 태블릿', HELPER)
+  await vi.waitFor(() => expect(a.seen.beat).toBeGreaterThan(0), { timeout: 3000 })
+  const mute = [[{ address: '/ch/04/mix/on', value: false }]]
+  const late = await a.raw({ name: 'change', args: mute, beat: a.seen.beat - 5 })
+  expect(late.error).toContain('늦게')
+  expect(sim.get('/ch/04/mix/on')).toBe(true)
+  const now = await a.raw({ name: 'change', args: mute, beat: a.seen.beat })
+  expect(now.value.ok).toBe(true)
+  expect(sim.get('/ch/04/mix/on')).toBe(false)
+  // 믹서를 바꾸지 않는 요청은 늦어도 받는다
+  expect((await a.raw({ name: 'history', args: [], beat: a.seen.beat - 5 })).error).toBeUndefined()
 })
 
 test('신고자는 보기와 신고만 할 수 있다', async () => {
@@ -256,7 +273,7 @@ test('PIN 없이는 아무것도 볼 수 없고, 5번 틀리면 잠긴다', asyn
   const wrong = await Promise.all(Array.from({ length: 7 }, () => x.call('login', 'x', '0000')))
   expect(wrong.filter((r) => r.error!.includes('맞지 않'))).toHaveLength(5)
   expect((await x.call('login', 'x', HELPER)).error).toContain('1분')
-  expect([...x.seen.kinds].toSorted()).toEqual(['login', 'reply'])
+  expect([...x.seen.kinds].filter((k) => k !== 'beat').toSorted()).toEqual(['login', 'reply'])
   vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61_000 })
   expect((await x.call('login', 'x', HELPER)).error).toBeUndefined()
 })

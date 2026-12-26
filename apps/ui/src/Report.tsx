@@ -79,45 +79,48 @@ export function Reports({ onAsk }: { onAsk: () => void }) {
   const ai = useStore((s) => !!(s.shared.ai.fast || s.shared.ai.precise))
   const busy = useStore((s) => s.chat.busy)
   const support = useStore((s) => s.me?.support)
-  if (!reports.length) return null
+  // 여럿이 한꺼번에 눌러도 믹서를 밀어내지 않게, 같은 말끼리 묶어 한 묶음씩 보인다
+  const r = reports[0]
+  if (!r) return null
+  const same = reports.filter((x) => x.text === r.text)
+  const rest = reports.length - same.length
+  const close = () => {
+    for (const x of same) void tryCall(api.closeReport(x.id))
+  }
   return (
-    <ul className="reports" role="alert">
-      {reports.map((r) => (
-        <li key={r.id}>
-          <span>
-            신고 · {r.who}: <strong>{r.text}</strong>{' '}
-            <small>
-              {new Date(r.at).toLocaleTimeString('ko', { hour: '2-digit', minute: '2-digit' })}
-            </small>
-          </span>
-          {r.quick && !support && (
-            <button
-              onClick={async () => {
-                const done = await tryCall(api.diagnose(r.quick!).then(() => true))
-                if (!done) return
-                void tryCall(api.closeReport(r.id))
-                onAsk()
-              }}
-            >
-              바로 진단
-            </button>
-          )}
-          {ai && !support && (
-            <button
-              disabled={busy}
-              onClick={async () => {
-                const sent = await tryCall(api.ask(r.text, false).then(() => true))
-                if (!sent) return
-                void tryCall(api.closeReport(r.id))
-                onAsk()
-              }}
-            >
-              AI에게 묻기
-            </button>
-          )}
-          {!support && <button onClick={() => tryCall(api.closeReport(r.id))}>확인</button>}
-        </li>
-      ))}
-    </ul>
+    <div className="reports" role="alert">
+      <span>
+        신고 · {r.who}: <strong>{r.text}</strong>
+        {same.length > 1 && ` (같은 신고 ${same.length}건)`}{' '}
+        <small>
+          {new Date(r.at).toLocaleTimeString('ko', { hour: '2-digit', minute: '2-digit' })}
+        </small>
+      </span>
+      {r.quick && !support && (
+        <button
+          onClick={async () => {
+            if (!(await tryCall(api.diagnose(r.quick!).then(() => true)))) return
+            close()
+            onAsk()
+          }}
+        >
+          바로 진단
+        </button>
+      )}
+      {ai && !support && (
+        <button
+          disabled={busy}
+          onClick={async () => {
+            if (!(await tryCall(api.ask(r.text, false).then(() => true)))) return
+            close()
+            onAsk()
+          }}
+        >
+          AI에게 묻기
+        </button>
+      )}
+      {!support && <button onClick={close}>확인</button>}
+      {rest > 0 && <small>그 밖에 {rest}건</small>}
+    </div>
   )
 }

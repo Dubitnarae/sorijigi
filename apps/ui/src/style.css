@@ -52,6 +52,8 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 16px;
+  box-sizing: border-box;
+  min-height: 63px;
   padding: 4px 16px;
   background: #1d2127;
   border-bottom: 3px solid #d9a441;
@@ -62,7 +64,7 @@ button:disabled {
 }
 
 .bar.offline,
-.bar.app {
+.bar.lost {
   border-color: #e0564f;
 }
 
@@ -558,9 +560,18 @@ input[type='range'] {
   background: #4a3517;
 }
 
-.alerts .feedback {
+.alert {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  padding: 0 12px;
+  border-left: 4px solid #ffb454;
+  color: #ffb454;
   font-weight: 700;
-  color: #ff8a80;
+  line-height: 1.4;
 }
 
 input.vertical {
@@ -847,11 +858,13 @@ dialog button {
 .toast {
   position: fixed;
   z-index: 4;
-  left: 50%;
-  bottom: 24px;
-  translate: -50%;
-  max-width: 90vw;
-  padding: 14px 20px;
+  /* 페이더와 뮤트를 가리지 않게 위쪽 줄에 겹치고, 누르기는 밑으로 지나간다 */
+  top: 6px;
+  right: 12px;
+  pointer-events: none;
+  box-sizing: border-box;
+  max-width: min(420px, calc(100vw - 24px));
+  padding: 8px 14px;
   border-radius: 10px;
   background: #4a3517;
   border: 1px solid #ffb454;
@@ -993,17 +1006,11 @@ summary {
 }
 
 .reports {
-  list-style: none;
-  margin: 0;
-  padding: 8px 20px;
-  background: #26415f;
-}
-
-.reports li {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 0;
+  padding: 8px 20px;
+  background: #26415f;
 }
 
 .reports span {
@@ -1153,6 +1160,12 @@ output .by {
     padding: 8px 12px;
   }
 
+  /* 경고가 떠도 줄이 늘어 믹서가 밀리지 않게 상태 글 자리에 넣는다 */
+  .bar:has(.alert) {
+    flex-wrap: nowrap;
+  }
+
+  .bar:has(.alert) > [role='status'],
   .bar > strong,
   .with-chat + footer {
     display: none;
@@ -1173,11 +1186,6 @@ output .by {
     flex: 1;
     min-width: 0;
     padding: 4px 2px;
-  }
-
-  .toast {
-    bottom: 84px;
-    width: max-content;
   }
 
   .strip {
