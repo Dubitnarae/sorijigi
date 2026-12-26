@@ -184,6 +184,24 @@ test('화면 파일은 화면 폴더 안에서만 찾는다', () => {
     expect(uiFile(ui, bad, win32)).toBeUndefined()
 })
 
+test('점검이 보는 묶음을 못 읽었으면 점검이 완전하지 않다고 알린다', async () => {
+  db.setSetting('mixerIp', '127.0.0.1')
+  let lost = 'mtx/06/grp'
+  sim.drop = (address, [node]) => address === '/node' && node === lost
+  await start()
+  const { seen, call } = await join1()
+  await vi.waitFor(() => expect(seen.status?.phase).toBe('ready'), { timeout: 8000 })
+  expect(seen.status!.missing).toEqual([lost])
+  expect((await call('precheck')).value.findings).toEqual([])
+  lost = 'config/mute'
+  await call('connect', '127.0.0.1')
+  await vi.waitFor(() => expect(seen.status!.missing).toEqual([lost]), { timeout: 8000 })
+  await vi.waitFor(() => expect(seen.status?.phase).toBe('ready'), { timeout: 8000 })
+  expect((await call('precheck')).value.findings).toMatchObject([
+    { bad: true, text: expect.stringContaining('완전하지 않습니다') },
+  ])
+}, 20_000)
+
 test('예배 전 점검은 저장한 기준과 견주고 믹서에 쓰지 않는다', async () => {
   db.setSetting('mixerIp', '127.0.0.1')
   await start()

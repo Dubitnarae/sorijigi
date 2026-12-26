@@ -436,6 +436,130 @@ test('한도에 걸리면 다음 모델이 답하고, 걸린 모델은 잠시 �
   expect(chat.spent).toBe(0)
 })
 
+test('예비 모델이 있으면 재시도 없이 바로 넘어가고, 같은 대화를 보내며, 실제로 실패한 이유를 알린다', async () => {
+  const quick = settings('claude').fast!
+  const lite = { provider: 'gemini' as const, model: 'lite', price: FREE }
+  const paths = () => ai.requests.map((r) => (r.path.includes('lite') ? 'lite' : r.path))
+  const reset = () => call('saveAi', { ...settings('claude'), backups: [lite] })
+  await use('gemini')
+  await use('claude', { backups: [lite] })
+  // 첫 모델이 답하지 못하는 사이에 누른 빠른 버튼이 질문 뒤에 끼지 않는다
+  brain = (_, seen) => {
+    if (seen.path.includes('lite')) return { text: '네' }
+    void call('diagnose', { symptom: 'buried', place: '' })
+    return { status: 503 }
+  }
+  await call('ask', '보컬이 묻혀요', false)
+  await vi.waitFor(() => expect(chat.busy).toBe(false), { timeout: 4000 })
+  expect(paths()).toEqual(['/v1/messages', 'lite'])
+  const sent = ai.requests[1].body.contents.at(-1)
+  expect(sent.role).toBe('user')
+  expect(sent.parts[0].text).toMatch(/^보컬이 묻혀요\n\[지금 상태\]/)
+  // 빠른 모델은 30초만 기다린다
+  expect(ai.requests[0].seconds).toBe(30)
+
+  // 빈 답은 막은 것이 아니므로 다음 모델에 묻는다
+  await reset()
+  brain = (_, seen) => (seen.path.includes('lite') ? { text: '네' } : {})
+  expect(await ask()).toMatchObject({ role: 'ai', model: 'lite' })
+
+  // 예비 모델의 키가 없으면 빼고, 그 때문에 엉뚱한 안내가 나오지 않는다
+  await call('saveAiKey', 'gemini', '')
+  brain = () => ({ status: 401 })
+  for (const _ of [1, 2]) expect((await ask()).text).toContain('API 키가 맞지')
+  // 한도 때문에 건너뛴 것보다 쉬고 있는 모델의 이유가 먼저다
+  await call('saveAiKey', 'gemini', 'sk-test')
+  const paid = { ...lite, price: [1, 1] as [number, number] }
+  await call('saveAi', { ...settings('gemini'), fast: lite, backups: [quick, paid] })
+  brain = () => ({ status: 503 })
+  await ask()
+  ai.requests.length = 0
+  expect((await ask()).text).toContain('서버가 바쁩니다')
+})
+
+test('한 칸만 정했으면 어느 쪽으로 물어도 그 모델이 답하고, 같은 모델을 다시 권하지 않는다', async () => {
+  const { fast } = settings('claude')
+  await use('claude', { fast: null, precise: fast })
+  brain = () => ({ text: '네' })
+  expect(await ask()).toMatchObject({ role: 'ai', text: '네' })
+  expect(ai.requests[0].seconds).toBe(60)
+  brain = () => ({ status: 400 })
+  expect((await ask()).retry).toBeUndefined()
+})
+
+test('Gemini 의 빈 답은 거절이 아니고, 막은 것만 거절로 알린다', async () => {
+  await use('gemini')
+  brain = () => ({})
+  expect((await ask()).text).toContain('빈 답')
+  brain = () => ({ refuse: true })
+  expect((await ask()).text).toContain('답하지 않았')
+})
+
+test('꺼진 것을 올리는 제안은 돌려보내고, 함께 켜면 카드가 된다', async () => {
+  await use()
+  sim.set('/ch/04/mix/on', false)
+  sim.set('/ch/05/eq/on', false)
+  sim.set('/ch/05/preamp/hpon', false)
+  sim.set('/ch/05/mix/01/on', false)
+  sim.set('/ch/05/mix/01/level', -10)
+  sim.set('/dca/2/on', false)
+  await new Promise((r) => setTimeout(r, 200))
+  const bad: [object, string][] = [
+    [{ address: VOCAL, value: '2' }, '채널 뮤트'],
+    [{ address: '/ch/05/eq/2/g', value: '-2' }, 'EQ'],
+    [{ address: '/ch/05/preamp/hpf', value: '110' }, '저음 잘라내기'],
+    [{ address: '/ch/05/mix/01/level', value: '-8' }, '보내기가 꺼져'],
+    [{ address: '/dca/2/fader', value: '2' }, '꺼져 있어'],
+  ]
+  const on = [
+    { address: '/ch/04/mix/on', value: 'true' },
+    { address: VOCAL, value: '2' },
+  ]
+  const start = ai.requests.length
+  brain = (turn) => {
+    const o = bad[turn - 1 - start]
+    return o ? card([o[0]], [], '소리 맞추기') : card(on)
+  }
+  expect((await ask()).proposal!.options[0].items).toHaveLength(2)
+  const replies = ai.requests.flatMap((r) => r.results)
+  bad.forEach(([, why], i) => expect(replies[i], why).toContain(why))
+  // 꺼진 채로 내리는 것은 켤 때를 위한 준비라 막지 않는다
+  brain = () => card([{ address: VOCAL, value: '-3' }], [], '내리기')
+  expect((await ask()).proposal).toBeDefined()
+})
+
+test('한 채널에 겹쳐 올리는 제안은 합으로 막고, 서로 상쇄하면 통과한다', async () => {
+  await use()
+  const gain = '/headamp/003/gain'
+  const now = Number(sim.get(gain))
+  const both = (g: number, f: number) => [
+    { address: gain, value: String(now + g) },
+    { address: VOCAL, value: String(f) },
+  ]
+  brain = (turn) => card(turn === 1 ? both(3, 5) : both(-3, 3), [], '크기 맞추기')
+  expect((await ask()).proposal!.options[0].items).toHaveLength(2)
+  expect(ai.requests[1].results[0]).toContain('모두 더해 8 dB')
+  // 내려가 있던 페이더가 들리는 데까지 올라오는 폭은 세지 않는다
+  sim.set(VOCAL, -60)
+  await new Promise((r) => setTimeout(r, 200))
+  brain = () => card(both(2, -27), [], '올리기')
+  expect((await ask()).proposal).toBeDefined()
+})
+
+test('번호뿐인 버스·뮤트 그룹으로 되묻지 않게 하되, 이름을 숨기면 막지 않는다', async () => {
+  const pick = (choices: string[]): Say => ({
+    calls: [{ name: 'ask_user_choice', input: { question: '누구 모니터인가요?', choices } }],
+  })
+  await use()
+  brain = (turn) =>
+    turn === 1 ? pick(['버스 3', '뮤트 그룹 2']) : pick(['무대 왼쪽 싱어(버스 3)', '드럼'])
+  expect((await ask()).choices).toEqual(['무대 왼쪽 싱어(버스 3)', '드럼'])
+  expect(ai.requests[1].results[0]).toContain('번호를 모릅니다')
+  await use('claude', { hideNames: true })
+  brain = () => pick(['버스 3', '버스 4'])
+  expect((await ask()).choices).toEqual(['버스 3', '버스 4'])
+})
+
 test('답을 막거나 사람이 멈추면 다음 모델로 넘기지 않고, 유료 한도가 차면 무료로 넘어간다', async () => {
   const free = { provider: 'gemini' as const, model: 'gemini-x', price: FREE }
   await use('gemini')

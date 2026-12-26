@@ -6,7 +6,8 @@ import {
   type AiSlot,
   type Provider,
 } from '../../../packages/shared/mixer.ts'
-import { api, toast, tryCall, useStore } from './store.ts'
+import { api, toast, tryCall, useDraft, useStore } from './store.ts'
+import { Discard } from './Discard.tsx'
 
 const ALL = Object.keys(PROVIDERS) as Provider[]
 const KEY_PAGE: Record<Provider, string> = {
@@ -176,7 +177,7 @@ function Slot(p: { name: string; slot: AiSlot | null; onChange: (s: AiSlot | nul
 export function AiSetup() {
   const saved = useStore((s) => s.shared.ai)
   const gemini = useStore((s) => s.shared.aiKeys.includes('gemini'))
-  const [draft, setDraft] = useState<AiSettings | null>(null)
+  const [draft, setDraft] = useDraft<AiSettings>('ai')
   const ai = draft ?? saved
   const set = (patch: Partial<AiSettings>) => setDraft({ ...ai, ...patch })
   return (
@@ -260,21 +261,24 @@ export function AiSetup() {
           AI가 답할 때마다 함께 읽습니다. 위의 “보내지 않기”를 켜면 이 메모도 보내지 않습니다.
         </small>
       </label>
-      <button
-        className="primary"
-        disabled={!draft}
-        onClick={() =>
-          api.saveAi(ai).then(
-            () => {
-              setDraft(null)
-              toast('저장했습니다.')
-            },
-            (e: Error) => toast(e.message),
-          )
-        }
-      >
-        저장
-      </button>
+      <div className="banks">
+        <button
+          className="primary"
+          disabled={!draft}
+          onClick={() =>
+            api.saveAi(ai).then(
+              () => {
+                setDraft(null)
+                toast('저장했습니다.')
+              },
+              (e: Error) => toast(e.message),
+            )
+          }
+        >
+          저장
+        </button>
+        {draft && <Discard onClick={() => setDraft(null)} />}
+      </div>
     </section>
   )
 }

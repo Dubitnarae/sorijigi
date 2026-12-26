@@ -36,8 +36,10 @@ import {
   ADAPTERS,
   AiError,
   explain,
+  NET,
   SkipError,
   type Call,
+  type Net,
   type Reply,
   type Result,
 } from './providers.ts'
@@ -69,6 +71,9 @@ const HISTORY_MS = 6 * 3600_000
 // 답하지 못한 모델은 1분 쉬고, 이어서 실패하면 2, 4, 8… 분으로 늘린다(하루 한도에 걸린 경우)
 const REST_MS = 60_000
 const REST_MAX_MS = 3600_000
+/** 예배 중이거나 빠른 모델이면 오래 기다리느니 다음 모델에 묻는 편이 낫다 */
+const HURRY_MS = 30_000
+const EMPTY = 'AI가 빈 답을 보냈습니다. 다시 물어봐 주세요.'
 const slotKey = (s: AiSlot) => `${s.provider}/${s.model}`
 
 /** 키를 저장할 때 잠그고 쓸 때 푼다(Electron safeStorage) */
@@ -116,7 +121,7 @@ export class Assistant {
   #closed = false
   #running: AbortController | undefined
   /** 잠시 쉬는 모델 */
-  #resting = new Map<string, { fails: number; until: number }>()
+  #resting = new Map<string, { fails: number; until: number; why: unknown }>()
   /** 지금 적용하고 있는 카드. 두 번 누르거나, 우리가 쓴 값 때문에 만료되지 않게 한다 */
   #applying = new Set<number>()
 
@@ -246,9 +251,11 @@ export class Assistant {
     run: (slot: AiSlot) => Promise<T>,
     signal?: AbortSignal,
   ): Promise<T> {
-    const all = new Map([first, ...this.#settings.backups].map((s) => [slotKey(s), s]))
+    const all = new Map([first, ...this.#backups()].map((s) => [slotKey(s), s]))
     const awake = [...all].filter(([k]) => (this.#resting.get(k)?.until ?? 0) <= Date.now())
-    let last: unknown
+    // 사람이 볼 이유: 실제로 실패한 것이 먼저이고, 한도처럼 건너뛴 것은 그것뿐일 때만
+    let failed: unknown
+    let skipped: unknown
     // 모두 쉬는 중이면 그래도 한 번씩 물어본다
     for (const [key, slot] of awake.length ? awake : all)
       try {
@@ -257,14 +264,21 @@ export class Assistant {
         return answer
       } catch (e) {
         if (signal?.aborted || (e instanceof AiError && !(e instanceof SkipError))) throw e
-        last = e
-        if (e instanceof SkipError) continue
+        if (e instanceof SkipError) {
+          skipped ??= e
+          continue
+        }
+        failed ??= e
         const fails = (this.#resting.get(key)?.fails ?? 0) + 1
         const rest = Math.min(REST_MS * 2 ** (fails - 1), REST_MAX_MS)
-        this.#resting.set(key, { fails, until: Date.now() + rest })
+        this.#resting.set(key, { fails, until: Date.now() + rest, why: e })
       }
-    throw last
+    const asleep = [...all.keys()].map((k) => this.#resting.get(k)?.why).find(Boolean)
+    throw failed ?? asleep ?? skipped
   }
+  /** 키를 넣어 둔 예비 모델 */
+  #backups = () =>
+    this.#settings.backups.filter((s) => this.#d.appDb.getSetting(`aiKey.${s.provider}`))
 
   /** 이번 달에 쓴 요금 USD */
   #spent(): number {
@@ -330,20 +344,26 @@ export class Assistant {
       throw new Error(`질문은 ${QUESTION_MAX}자 안으로 적어 주세요.`)
     if (this.#running) throw new Error('AI가 답하는 중입니다. 끝난 뒤에 물어봐 주세요.')
     const { fast, precise: careful } = this.#settings
-    const slot = precise ? careful : fast
+    // 화면이 옛 설정을 보고 빈 칸을 골랐으면 다른 칸으로 묻는다
+    const slot = (precise ? careful : fast) ?? careful ?? fast
     if (!slot) throw new Error('설정에서 AI 모델을 먼저 골라 주세요.')
-    const other = precise ? fast : careful
+    const net = {
+      timeout: slot === fast || this.#d.engine.service ? HURRY_MS : NET.timeout,
+      maxRetries: this.#backups().length ? 0 : NET.maxRetries,
+    }
 
     const running = (this.#running = new AbortController())
     this.#add({ role: 'user', who: who.name, text })
-    return this.#chain(slot, (s) => this.#answer(who, s, running.signal), running.signal)
+    // 다음 모델에 물을 때 그사이 누른 빠른 버튼의 글이 질문 뒤에 끼지 않게 지금 것을 쓴다
+    const talk = this.#items
+    return this.#chain(slot, (s) => this.#answer(who, s, talk, running.signal, net), running.signal)
       .catch((e) =>
         this.#add({
           role: 'note',
           text: running.signal.aborted
             ? '답을 멈췄습니다.'
             : `${explain(e)}${e instanceof AiError ? '' : ' 아래 빠른 버튼은 AI 없이도 됩니다.'}`,
-          ...(!running.signal.aborted && other && { retry: { text, precise: !precise } }),
+          ...(!running.signal.aborted && fast && careful && { retry: { text, precise: !precise } }),
         }),
       )
       .finally(() => {
@@ -413,7 +433,7 @@ export class Assistant {
           signal: AbortSignal.timeout(60_000),
         })
         const { text } = await next()
-        if (!text.trim()) throw new AiError('AI가 빈 답을 보냈습니다. 다시 해 주세요.')
+        if (!text.trim()) throw new SkipError(EMPTY)
         return text.trim()
       }
       return await this.#chain(slot, write)
@@ -439,7 +459,7 @@ export class Assistant {
     }
   }
 
-  async #answer(who: Who, slot: AiSlot, signal: AbortSignal) {
+  async #answer(who: Who, slot: AiSlot, talk: ChatItem[], signal: AbortSignal, net: Net) {
     const hide = this.#settings.hideNames || isFree(slot)
     const { model } = slot
     const c = this.#context(who, hide)
@@ -450,9 +470,10 @@ export class Assistant {
         strips: usedStrips(c.real, c.strips, c.hideNames),
         note: c.hideNames ? '' : this.#settings.note,
       }),
-      history: this.#history(JSON.stringify(overview(c)), hide ? c.real : undefined),
+      history: this.#history(talk, JSON.stringify(overview(c)), hide ? c.real : undefined),
       tools: TOOLS,
       signal,
+      net,
     })
     let results: Result[] | undefined
     let said = ''
@@ -461,7 +482,7 @@ export class Assistant {
       signal.throwIfAborted()
       said = r.text.trim() || said
       if (!r.calls.length) {
-        if (!said) throw new AiError('AI가 빈 답을 보냈습니다. 다시 물어봐 주세요.')
+        if (!said) throw new SkipError(EMPTY)
         return this.#add({ role: 'ai', text: said, model })
       }
       results = []
@@ -479,7 +500,7 @@ export class Assistant {
 
   // shortcut: 오래된 대화는 요약하지 않고 뺀다. 앞 이야기를 잊는 일이 잦으면 요약을 붙인다
   /** secret 을 주면 프로그램과 AI 가 쓴 글에서 채널 이름을 지운다(사람이 쓴 질문은 그대로) */
-  #history(state: string, secret?: Values) {
+  #history(items: ChatItem[], state: string, secret?: Values) {
     const names = secret
       ? [
           ...this.#d.strips().map((s) => s.name),
@@ -491,7 +512,7 @@ export class Assistant {
           .toSorted((a, b) => b.length - a.length)
       : []
     const clean = (text: string) => names.reduce((t, n) => t.replaceAll(n, ''), text)
-    const talk = this.#items.filter((i) => i.role !== 'note')
+    const talk = items.filter((i) => i.role !== 'note')
     const asked = talk.flatMap((i, n) => (i.role === 'user' ? [n] : []))
     // 지난주 대화를 오늘 일로 알고 답하지 않게 한다. 지금 질문은 늘 보낸다
     const today = asked.filter((n) => talk[n].at > Date.now() - HISTORY_MS)

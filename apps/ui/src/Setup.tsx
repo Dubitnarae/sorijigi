@@ -12,7 +12,8 @@ import { AiSetup } from './AiSetup.tsx'
 import { Remote } from './Remote.tsx'
 import { Schedule } from './Service.tsx'
 import { Support } from './Support.tsx'
-import { api, ask, download, toast, tryCall, useStore } from './store.ts'
+import { api, ask, download, toast, tryCall, useDraft, useStore } from './store.ts'
+import { Discard } from './Discard.tsx'
 
 function StripRow({ id }: { id: string }) {
   const saved = useStore((s) => s.shared.strips.find((x) => x.id === id))
@@ -27,7 +28,12 @@ function StripRow({ id }: { id: string }) {
     protected: false,
     memo: '',
   }
-  const save = (patch: Partial<StripInfo>) => void tryCall(api.saveStrip({ ...info, ...patch }))
+  const [unsaved, setUnsaved] = useState<string[]>([])
+  const save = async (patch: Partial<StripInfo>) => {
+    const done = await tryCall(api.saveStrip({ ...info, ...patch }).then(() => true))
+    const [key] = Object.keys(patch)
+    setUnsaved((list) => [...list.filter((k) => k !== key), ...(done ? [] : [key])])
+  }
   // 다 쓰고 칸을 벗어날 때 저장한다
   const text = (key: 'name' | 'grp' | 'place' | 'memo', what: string, hint = '') => (
     <td>
@@ -38,6 +44,7 @@ function StripRow({ id }: { id: string }) {
         aria-label={`${id} ${what}`}
         onBlur={(e) => e.target.value !== info[key] && save({ [key]: e.target.value })}
       />
+      {unsaved.includes(key) && <small className="warn">저장 안 됨</small>}
     </td>
   )
   return (
@@ -123,7 +130,7 @@ const LIMIT_NAMES: Record<keyof Limits, string> = {
 
 function LimitsForm() {
   const saved = useStore((s) => s.shared.limits)
-  const [draft, setDraft] = useState<Limits | null>(null)
+  const [draft, setDraft] = useDraft<Limits>('limits')
   const limits = draft ?? saved
   return (
     <form
@@ -173,15 +180,31 @@ function LimitsForm() {
           ))}
         </tbody>
       </table>
-      <button className="primary" disabled={!draft}>
-        저장
-      </button>
+      <div className="banks">
+        <button className="primary" disabled={!draft}>
+          저장
+        </button>
+        {draft && <Discard onClick={() => setDraft(null)} />}
+      </div>
     </form>
   )
 }
 
+/** 파일로 바꾸면 무엇이 몇 개가 되는지. 파일에 없는 것은 그대로 둔다 */
+function inFile(json: string) {
+  try {
+    const { strips, slots, presets } = JSON.parse(json)
+    const count = (what: string, list: unknown) =>
+      `${what} ${Array.isArray(list) ? `${list.length}개로 바뀜` : '그대로'}`
+    return `\n${[count('채널 맵', strips), count('시간표', slots), count('프리셋', presets)].join(' · ')}`
+  } catch {
+    return '' // 깨진 파일은 서버가 이유를 알려 준다
+  }
+}
+
 function Backup() {
   const local = useStore((s) => s.me?.local)
+  const demo = useStore((s) => !!s.shared.demo)
   return (
     <section className="card">
       <h3>설정 백업</h3>
@@ -191,8 +214,10 @@ function Backup() {
       </p>
       <button
         onClick={async () => {
+          if (demo && !(await ask('데모 자료입니다. 실제 채널 맵·시간표·프리셋이 아닙니다.')))
+            return
           const json = await tryCall(api.exportAll())
-          if (json) download('소리지기_설정', json)
+          if (json) download(demo ? '소리지기_데모_설정' : '소리지기_설정', json)
         }}
       >
         내보내기
@@ -206,12 +231,15 @@ function Backup() {
             onChange={async (e) => {
               const file = e.target.files?.[0]
               e.target.value = ''
+              if (!file) return
+              const json = await file.text()
               if (
-                !file ||
-                !(await ask('지금 채널 맵·한도·시간표·프리셋을 파일 내용으로 바꿉니다.'))
+                !(await ask(
+                  `지금 채널 맵·한도·시간표·프리셋을 파일 내용으로 바꿉니다.${inFile(json)}`,
+                ))
               )
                 return
-              await api.importAll(await file.text()).then(
+              await api.importAll(json).then(
                 () => toast('가져왔습니다.'),
                 (err: Error) => toast(err.message),
               )

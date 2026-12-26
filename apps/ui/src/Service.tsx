@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Handover, Slot } from '../../../packages/shared/mixer.ts'
-import { api, ask, toast, tryCall, useStore } from './store.ts'
+import { api, ask, toast, tryCall, useDraft, useStore } from './store.ts'
+import { Discard } from './Discard.tsx'
 
 const DAYS = [...'일월화수목금토']
 
@@ -41,7 +42,7 @@ export function Ending() {
 
 export function Schedule() {
   const saved = useStore((s) => s.shared.slots)
-  const [draft, setDraft] = useState<Slot[] | null>(null)
+  const [draft, setDraft] = useDraft<Slot[]>('slots')
   const slots = draft ?? saved
   const edit = (n: number, patch: Partial<Slot>) =>
     setDraft(slots.map((s, i) => (i === n ? { ...s, ...patch } : s)))
@@ -107,6 +108,7 @@ export function Schedule() {
         <button className="primary" disabled={!draft}>
           저장
         </button>
+        {draft && <Discard onClick={() => setDraft(null)} />}
       </div>
     </form>
   )

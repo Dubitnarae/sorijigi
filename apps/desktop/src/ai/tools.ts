@@ -6,6 +6,7 @@ import {
   guessKind,
   headamp,
   headampOf,
+  membersOf,
   mutedBy,
   two,
   type Alert,
@@ -122,6 +123,11 @@ export function overview(c: Context) {
     },
     alerts: c.alerts.map((a) => (a.ch ? `ch/${two(a.ch)}: ${a.text}` : a.text)),
     muted_groups: [1, 2, 3, 4, 5, 6].filter((g) => c.values[`/config/mute/${g}`] === true),
+    // 사람은 번호를 모른다. 누가 묶였는지 알아야 AI 가 묻지 않고 고른다
+    mute_groups: [1, 2, 3, 4, 5, 6].flatMap((g) => {
+      const members = membersOf(c.values, 'mute', g)
+      return members.length ? [`뮤트 그룹 ${g} | 묶인 것 ${members.join(' ')}`] : []
+    }),
     strips: used.map((s) => {
       const isDca = s.id.startsWith('dca')
       const mix = isDca ? `/${s.id}` : `/${s.id}/mix`
@@ -132,7 +138,8 @@ export function overview(c: Context) {
           : []
       const l = isDca ? undefined : level(c, s.id)
       // 사람은 DCA 번호를 모른다. 무엇이 묶였는지 알아야 AI 가 묻지 않고 고른다
-      const members = isDca && used.filter((m) => dcasOf(c, m.id).includes(s.id)).map((m) => m.id)
+      const members =
+        isDca && used.filter((m) => dcasOf(c.values, m.id).includes(s.id)).map((m) => m.id)
       return [
         s.id,
         s.name,
@@ -173,8 +180,8 @@ const fixed = (c: Context, id: string) => {
     '메인으로 보내기': say('mix/st'),
   }
 }
-export const dcasOf = (c: Context, id: string) => {
-  const bits = Number(c.values[`/${id}/grp/dca`] ?? 0)
+export const dcasOf = (values: Values, id: string) => {
+  const bits = Number(values[`/${id}/grp/dca`] ?? 0)
   return [1, 2, 3, 4, 5, 6, 7, 8].filter((d) => (bits >> (d - 1)) & 1).map((d) => `dca/${d}`)
 }
 
@@ -214,6 +221,53 @@ function withPairs(values: Values, items: Draft['items']): Draft['items'] {
     return [i, { address, value: i.value }]
   })
 }
+type Moves = ProposalOption['items']
+/** 꺼진 것은 올려도 들리지 않는다. 같은 카드에서 함께 켜면 괜찮다 */
+function unheard(values: Values, items: Moves): string | undefined {
+  const next: Values = { ...values, ...Object.fromEntries(items.map((i) => [i.address, i.to])) }
+  for (const { address, from, to } of items) {
+    const [, ch, leaf] = address.match(/^\/ch\/(\d\d)\/(.+)$/) ?? []
+    const strip = address.match(/^\/(ch|bus|mtx)\/\d\d/)?.[0]
+    const louder = +to > +from
+    if (leaf === 'mix/fader' && louder) {
+      const why = mutedBy(next, Number(ch))
+      if (why.length) return `소리가 꺼져 있어(${why.join(', ')}) 페이더를 올려도 들리지 않습니다.`
+    }
+    const group = address.match(/^(\/(?:bus|mtx)\/\d\d\/mix|\/dca\/\d)\/fader$/)?.[1]
+    if (group && louder && next[`${group}/on`] === false)
+      return '소리가 꺼져 있어 페이더를 올려도 들리지 않습니다.'
+    const send = address.match(/^(.*\/mix\/\d\d)\/level$/)?.[1]
+    if (send && louder && next[`${send}/on`] === false)
+      return '그 버스로 보내기가 꺼져 있어 올려도 들리지 않습니다.'
+    if (/\/eq\/\d\//.test(address) && next[`${strip}/eq/on`] === false)
+      return '이 채널의 음색(EQ)이 꺼져 있어 바꿔도 들리지 않습니다.'
+    if (leaf === 'preamp/hpf' && next[`/ch/${ch}/preamp/hpon`] === false)
+      return '저음 잘라내기가 꺼져 있어 바꿔도 들리지 않습니다.'
+  }
+}
+/** 게인·트림·페이더·DCA 를 저마다 한도까지 움직이면 한 채널에서는 몇 배가 된다. 가장 많이 겹친 dB */
+function stacked(values: Values, items: Moves): number {
+  const move = (address: string) => {
+    const i = items.find((x) => x.address === address)
+    if (!i) return 0
+    // 거의 안 들리던 데서 올라오는 폭은 한도에서처럼 세지 않는다
+    const floor = address.endsWith('/fader') ? QUIET_DB : -Infinity
+    return Math.max(+i.to, floor) - Math.max(+i.from, floor)
+  }
+  const sums = Array.from({ length: 32 }, (_, n) => {
+    const id = `ch/${two(n + 1)}`
+    const h = headampOf(values, n + 1)
+    const moves = [
+      h === undefined ? 0 : move(`${headamp(h)}/gain`),
+      move(`/${id}/preamp/trim`),
+      move(`/${id}/mix/fader`),
+      ...dcasOf(values, id).map((d) => move(`/${d}/fader`)),
+    ].filter(Boolean)
+    // 하나뿐이면 그 항목의 한도로 이미 보았다
+    return moves.length > 1 ? Math.abs(moves.reduce((a, b) => a + b)) : 0
+  })
+  return Math.max(...sums)
+}
 /** 안전 규칙을 통과하면 카드 한 장, 걸리면 이유(rule 은 주소로 적은 AI 용) */
 export async function makeOption(
   c: Context,
@@ -237,11 +291,20 @@ export async function makeOption(
     const why = `${round(after)} dB로 올려도 거의 들리지 않습니다. ${QUIET_DB} dB까지 올리는 것은 한도로 세지 않으니 ${QUIET_DB + Math.min(LIFT_DB, most)} dB로 정하세요.`
     return { refused: why, rule: `${address}: ${why}` }
   }
+  const moves = r.items.map((x) => ({ address: x.address, from: x.before, to: x.after }))
+  const off = unheard(c.values, moves)
+  if (off) return { refused: off, rule: `${off} 켜는 항목을 같은 제안에 함께 넣으세요.` }
+  const most = c.engine.once('fader')
+  const sum = stacked(c.values, moves)
+  if (sum > most + 0.3)
+    return {
+      refused: `한 채널의 소리가 모두 더해 ${round(sum)} dB 바뀝니다. 한 번에 ${most} dB까지만 됩니다.`,
+    }
   return {
     title,
     reason,
     effect,
-    items: r.items.map((x) => ({ address: x.address, from: x.before, to: x.after })),
+    items: moves,
     caution: r.question !== '',
     canHalve: r.items.some((x) => canHalve(x.address)),
   }
@@ -315,7 +378,7 @@ export const TOOLS: Tool[] = [
       return json({
         found: found.slice(0, FOUND_MAX).map((s) => ({
           ...s,
-          dca: dcasOf(c, s.id),
+          dca: dcasOf(c.values, s.id),
           level: s.id.startsWith('dca') ? undefined : level(c, s.id),
           settings: settings(c, s.id, input.sends === true),
           ...(s.id.startsWith('ch') && { '참고(바꿀 수 없음, 믹서에서 확인)': fixed(c, s.id) }),
@@ -390,7 +453,7 @@ export const TOOLS: Tool[] = [
       },
       ['question', 'choices'],
     ),
-    run(input) {
+    run(input, c) {
       const question = text(input.question)
       const choices = list(input.choices)
         .map((x) => text(x, 40))
@@ -398,6 +461,12 @@ export const TOOLS: Tool[] = [
       if (/dca/i.test([question, ...choices].join(' ')))
         return {
           text: '사용자는 DCA가 무엇인지 모릅니다. 어느 DCA인지는 [지금 상태]의 DCA 이름과 묶인 것, 채널 맵의 종류·그룹으로 직접 찾으세요. 그래도 되물어야 하면 악기나 사람 이름으로 물으세요.',
+          error: true,
+        }
+      // 이름을 숨기는 설정에서는 AI 도 번호밖에 모른다
+      if (!c.hideNames && choices.some((x) => /^(버스|bus|뮤트 ?그룹)[ /]*\d+번?$/i.test(x)))
+        return {
+          text: '사용자는 버스와 뮤트 그룹의 번호를 모릅니다. 누가 듣는 모니터인지, 어떤 악기나 사람인지를 버튼에 적으세요.',
           error: true,
         }
       if (!question || choices.length < 2 || choices.length > 4)

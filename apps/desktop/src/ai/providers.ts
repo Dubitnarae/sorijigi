@@ -1,8 +1,8 @@
 // AI 회사 3곳의 어댑터. 질문 하나를 처리하는 동안만 그 회사 형식의 대화를 들고 있고,
 // 질문 사이에는 글만 남기므로 도중에 회사를 바꿔도 대화가 이어진다.
-import Anthropic from '@anthropic-ai/sdk'
-import { GoogleGenAI, type Content, type Part } from '@google/genai'
-import OpenAI from 'openai'
+// 회사 부품은 커서, 그 회사에 처음 물어볼 때 읽는다.
+import type Anthropic from '@anthropic-ai/sdk'
+import type { Content, Part } from '@google/genai'
 import type { Provider } from '../../../../packages/shared/mixer.ts'
 
 export type ToolSpec = { name: string; description: string; schema: Record<string, unknown> }
@@ -24,7 +24,10 @@ export type Start = {
   history: { role: 'user' | 'assistant'; text: string }[]
   tools: ToolSpec[]
   signal: AbortSignal
+  net?: Net
 }
+/** 한 번 부를 때 기다리는 시간과, 실패하면 같은 모델에 다시 해 보는 횟수 */
+export type Net = { timeout: number; maxRetries: number }
 /** 처음에는 인자 없이, 그 뒤에는 도구 결과를 넣어 부른다 */
 export type Next = (results?: Result[]) => Promise<Reply>
 type Adapter = {
@@ -33,23 +36,31 @@ type Adapter = {
 }
 
 const MAX_TOKENS = 16_000
-const NET = { timeout: 60_000, maxRetries: 1 }
+export const NET: Net = { timeout: 60_000, maxRetries: 1 }
 
-const claude = (apiKey: string, baseURL?: string) =>
-  new Anthropic({ apiKey, authToken: null, baseURL, ...NET })
-const openai = (apiKey: string, baseURL?: string) => new OpenAI({ apiKey, baseURL, ...NET })
-const gemini = (apiKey: string, baseUrl?: string) =>
-  new GoogleGenAI({ apiKey, vertexai: false, httpOptions: { baseUrl, timeout: NET.timeout } })
+const claude = async (apiKey: string, baseURL?: string, net = NET) =>
+  new (await import('@anthropic-ai/sdk')).default({ apiKey, authToken: null, baseURL, ...net })
+const openai = async (apiKey: string, baseURL?: string, net = NET) =>
+  new (await import('openai')).default({ apiKey, baseURL, ...net })
+const gemini = async (apiKey: string, baseUrl?: string, { timeout } = NET) =>
+  new (await import('@google/genai')).GoogleGenAI({
+    apiKey,
+    vertexai: false,
+    httpOptions: { baseUrl, timeout },
+  })
+
+/** Gemini 가 안전상 답을 막은 이유들. 그 밖의 빈 답은 막은 것이 아니다 */
+const BLOCKED = ['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII']
 
 export const ADAPTERS: Record<Provider, Adapter> = {
   claude: {
     async models(key, baseURL) {
       const out: string[] = []
-      for await (const m of claude(key, baseURL).models.list()) out.push(m.id)
+      for await (const m of (await claude(key, baseURL)).models.list()) out.push(m.id)
       return out
     },
-    start({ key, baseURL, model, system, history, tools, signal }) {
-      const client = claude(key, baseURL)
+    start({ key, baseURL, model, system, history, tools, signal, net }) {
+      let client: Anthropic | undefined
       const messages: Anthropic.MessageParam[] = history.map((h) => ({
         role: h.role,
         content: h.text,
@@ -65,6 +76,7 @@ export const ADAPTERS: Record<Provider, Adapter> = {
               is_error: r.error,
             })),
           })
+        client ??= await claude(key, baseURL, net)
         const r = await client.messages.create(
           {
             model,
@@ -112,7 +124,7 @@ export const ADAPTERS: Record<Provider, Adapter> = {
   openai: {
     async models(key, baseURL) {
       const out: string[] = []
-      for await (const m of openai(key, baseURL).models.list())
+      for await (const m of (await openai(key, baseURL)).models.list())
         if (
           /^(gpt|chatgpt|o\d)/.test(m.id) &&
           !/audio|image|realtime|tts|transcribe|search|instruct/.test(m.id)
@@ -120,10 +132,11 @@ export const ADAPTERS: Record<Provider, Adapter> = {
           out.push(m.id)
       return out.toSorted().toReversed()
     },
-    start({ key, baseURL, model, system, history, tools, signal }) {
-      const client = openai(key, baseURL)
+    start({ key, baseURL, model, system, history, tools, signal, net }) {
+      let client: Awaited<ReturnType<typeof openai>> | undefined
       let previous: string | undefined
       return async (results) => {
+        client ??= await openai(key, baseURL, net)
         const r = await client.responses.create(
           {
             model,
@@ -170,13 +183,13 @@ export const ADAPTERS: Record<Provider, Adapter> = {
   gemini: {
     async models(key, baseURL) {
       const out: string[] = []
-      for await (const m of await gemini(key, baseURL).models.list())
+      for await (const m of await (await gemini(key, baseURL)).models.list())
         if (m.name && m.supportedActions?.includes('generateContent'))
           out.push(m.name.replace('models/', ''))
       return out
     },
-    start({ key, baseURL, model, system, history, tools, signal }) {
-      const client = gemini(key, baseURL)
+    start({ key, baseURL, model, system, history, tools, signal, net }) {
+      let client: Awaited<ReturnType<typeof gemini>> | undefined
       const contents: Content[] = history.map((h) => ({
         role: h.role === 'user' ? 'user' : 'model',
         parts: [{ text: h.text }],
@@ -193,6 +206,7 @@ export const ADAPTERS: Record<Provider, Adapter> = {
               },
             })),
           })
+        client ??= await gemini(key, baseURL, net)
         const r = await client.models.generateContent({
           model,
           contents,
@@ -218,6 +232,7 @@ export const ADAPTERS: Record<Provider, Adapter> = {
         if (c?.content) contents.push(c.content)
         const parts = c?.content?.parts ?? []
         const u = r.usageMetadata
+        const blocked = r.promptFeedback?.blockReason || BLOCKED.includes(String(c?.finishReason))
         return {
           text: parts.flatMap((p) => (p.text && !p.thought ? [p.text] : [])).join(''),
           calls: parts.flatMap((p) =>
@@ -235,7 +250,12 @@ export const ADAPTERS: Record<Provider, Adapter> = {
             input: (u?.promptTokenCount ?? 0) + (u?.toolUsePromptTokenCount ?? 0),
             output: (u?.candidatesTokenCount ?? 0) + (u?.thoughtsTokenCount ?? 0),
           },
-          stop: c?.finishReason === 'MAX_TOKENS' ? 'cut' : parts.length ? undefined : 'refused',
+          stop:
+            c?.finishReason === 'MAX_TOKENS'
+              ? 'cut'
+              : !parts.length && blocked
+                ? 'refused'
+                : undefined,
         }
       }
     },

@@ -21,7 +21,10 @@ export function About() {
       )}
       {update?.stage === 'loading' && <p role="status">받는 중 {update.percent}%</p>}
       {update?.stage === 'ready' && (
-        <p role="status">다 받았습니다. 예배 모드가 아닐 때 프로그램을 끄면 설치됩니다.</p>
+        <p role="status">
+          다 받았습니다. PC를 끄기 전에 소리지기 창을 먼저 닫으면 설치됩니다(예배 모드에서는
+          설치하지 않음).
+        </p>
       )}
       {!local ? (
         <p className="dim">새 버전은 방송실 PC에서만 받을 수 있습니다.</p>

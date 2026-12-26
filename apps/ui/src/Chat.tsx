@@ -213,6 +213,8 @@ function Item({ i, last, precise, ai, learn, onGuide }: ItemProps) {
   )
 }
 
+const SLOW_MS = 10_000
+
 export function Chat({ shown, onSettings }: { shown: boolean; onSettings: () => void }) {
   const { items, busy, spent } = useStore((s) => s.chat)
   const ai = useStore((s) => s.shared.ai)
@@ -236,6 +238,20 @@ export function Chat({ shown, onSettings }: { shown: boolean; onSettings: () => 
     if (busy) end.current?.scrollIntoView({ block: 'end' })
     else end.current?.previousElementSibling?.scrollIntoView({ block: 'start' })
   }, [lastId, busy, shown])
+
+  // 급할 때 AI 만 기다리지 않게 한다
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (!busy) return
+    const timer = setTimeout(() => {
+      setSlow(true)
+      quick.current!.open = true
+    }, SLOW_MS)
+    return () => {
+      clearTimeout(timer)
+      setSlow(false)
+    }
+  }, [busy])
 
   const send = async () => {
     const question = text.trim()
@@ -291,7 +307,10 @@ export function Chat({ shown, onSettings }: { shown: boolean; onSettings: () => 
         ))}
         {busy && (
           <li className="say ai">
-            <p>살펴보는 중…</p>
+            <p>
+              살펴보는 중…
+              {slow && ' 급하면 아래 빠른 버튼을 누르세요. AI를 기다리지 않아도 됩니다.'}
+            </p>
             {!support && <button onClick={() => tryCall(api.stopAi())}>멈추기</button>}
           </li>
         )}

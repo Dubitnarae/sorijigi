@@ -25,10 +25,24 @@ export function LastNext() {
   )
 }
 
+type Checked = Result & { at: number }
+/** 마지막 점검. 고치러 믹서 탭에 다녀와도 남도록 화면 밖에 둔다 */
+let kept: Checked | undefined
+/** 지난 날의 결과는 보이지 않는다 */
+const today = () =>
+  kept && new Date(kept.at).toDateString() === new Date().toDateString() ? kept : undefined
+
 export function Precheck() {
   const admin = useStore((s) => s.me?.role === 'admin')
   const ready = useStore((s) => s.online && s.status?.phase === 'ready')
-  const [result, setResult] = useState<Result & { at: number }>()
+  const [result, show] = useState(today)
+  /** 다른 탭에 다녀왔으면 그사이 고쳤을 수 있다 */
+  const [old, setOld] = useState(!!result)
+  const setResult = (r?: Checked) => {
+    kept = r
+    show(r)
+    setOld(false)
+  }
   const [busy, setBusy] = useState(false)
   const run = async () => {
     setBusy(true)
@@ -67,6 +81,11 @@ export function Precheck() {
       </div>
       {result && (
         <div role="status">
+          {old && (
+            <p className="warn">
+              {when(result.at)}에 점검한 결과입니다. 그 뒤에 고친 것이 있으면 다시 점검을 누르세요.
+            </p>
+          )}
           <p>
             마지막으로 부른 씬: <b>{result.scene || '읽지 못했습니다. 믹서 화면에서 봐 주세요.'}</b>{' '}
             <small className="dim">{when(result.at)} 점검</small>

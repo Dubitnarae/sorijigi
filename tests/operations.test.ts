@@ -248,6 +248,20 @@ test('하울링: 조금 전에 올린 것을 먼저 내리고, 울리는 주파�
   expect(JSON.stringify(options(await press('feedback')))).not.toContain('/eq/')
 })
 
+test('하울링: 조금 전에 푼 뮤트 그룹은 글로 알리고 그 안의 마이크를 먼저 의심한다', async () => {
+  for (const c of ['04', '05']) sim.set(`/ch/${c}/grp/mute`, 0)
+  sim.set('/ch/05/grp/mute', 1 << 1)
+  sim.set('/ch/05/mix/fader', -5) // 그룹이 아니면 더 큰 채널 4 가 먼저다
+  sim.set('/config/mute/2', true)
+  await play('feedback', 1700)
+  await pc.call('change', [{ address: '/config/mute/2', value: false }], true)
+  const item = await press('feedback')
+  expect(item.text).toMatch(/뮤트 그룹 2에서 다시 소리 나는 것: .*보컬 2/)
+  const cards = options(item).flat()
+  expect(cards.map(([a]) => a)).not.toContain('/config/mute/2')
+  expect(cards[0][0]).toBe('/ch/05/mix/fader')
+})
+
 test('하울링: 켜져 있는데 소리가 없는 마이크를 알려 주고, 꺼진 것은 빼며, 뒤쪽 문제는 스피커를 먼저 보게 한다', async () => {
   // 앞 장면의 소리가 남지 않게 새로 연결한다
   sim.scene = 'dead'

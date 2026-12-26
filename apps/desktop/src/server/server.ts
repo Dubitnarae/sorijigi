@@ -81,6 +81,8 @@ const ALERT_LOG_MS = 60_000 // 깜빡이는 경고로 기록이 넘치지 않게
 const LOG_CHANGES = 5000
 const IEUM_METER_MS = 1000
 const IEUM_FINDINGS = 5
+/** 예배 전 점검이 보는 묶음. 나머지를 못 읽은 것은 점검과 관계없다 */
+const CHECKED = /^(main\/st\/mix|config\/mute|dca\/|(ch|bus)\/\d\d\/(mix|grp|config)|headamp\/)/
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -750,11 +752,22 @@ export async function startServer({
       db.getSetting('gainBase') ?? 'null',
     )
     const values = Object.fromEntries(client.values)
+    const unread = client.status.missing.some((node) => CHECKED.test(node))
     return {
       scene,
       baseAt: base?.at ?? null,
       gainsOnly: !!base && gainsOnly(base.gains),
-      findings: precheck(values, settings.strips(), base?.gains),
+      findings: [
+        ...(unread
+          ? [
+              {
+                bad: true,
+                text: '믹서에서 아직 못 읽은 항목이 있어 점검이 완전하지 않습니다. 잠시 뒤에 다시 점검하고, 계속 나오면 믹서 화면에서 뮤트와 페이더를 직접 봐 주세요.',
+              },
+            ]
+          : []),
+        ...precheck(values, settings.strips(), base?.gains),
+      ],
     }
   }
   // ── 이음 창구: 이음길이 보는 것과 부를 수 있는 것 ──

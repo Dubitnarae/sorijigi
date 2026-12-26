@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { version } from '../../../package.json'
 import { label, valueText } from '../../../packages/shared/labels.ts'
 import {
@@ -28,6 +28,8 @@ type Store = {
   /** 로그인한 사람. 없으면 PIN 을 넣어야 한다 */
   me: Me | null
   needPin: boolean
+  /** 신고자의 기기. 끊겨도 남아 있어 쓰던 신고 칸이 사라지지 않는다 */
+  reporter: boolean
   /** 방송실 PC 는 새 버전인데 이 화면은 옛것이다 */
   stale: boolean
   /** 다른 기기가 움직이는 값: 주소 → 그 기기 이름 */
@@ -50,6 +52,7 @@ let store: Store = {
   online: false,
   me: null,
   needPin: false,
+  reporter: false,
   stale: false,
   held: {},
   reports: [],
@@ -217,8 +220,9 @@ function open() {
     else if (m.t === 'chat') set({ chat: m.chat })
     else if (m.t === 'shared') set({ shared: m.shared })
     else if (m.t === 'me') {
-      set({ online: true, needPin: false, me: m.me })
-      if (m.me.role !== 'reporter' || m.me.support)
+      const reporter = m.me.role === 'reporter' && !m.me.support
+      set({ online: true, needPin: false, me: m.me, reporter })
+      if (!reporter)
         void api.history().then(
           (log) => set({ log }),
           () => {},
@@ -249,6 +253,17 @@ const logError = (e: unknown) => {
 }
 window.addEventListener('error', (e) => logError(e.error ?? e.message))
 window.addEventListener('unhandledrejection', (e) => logError(e.reason))
+
+const drafts = new Map<string, unknown>()
+/** 저장하지 않은 초안. 다른 탭을 보고 와도 남는다. 없으면 null */
+export function useDraft<T extends object>(key: string) {
+  const [draft, show] = useState((drafts.get(key) as T | undefined) ?? null)
+  const setDraft = (next: T | null) => {
+    drafts.set(key, next)
+    show(next)
+  }
+  return [draft, setDraft] as const
+}
 
 /** 글을 파일로 내려받는다 */
 export function download(name: string, json: string) {

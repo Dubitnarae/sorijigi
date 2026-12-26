@@ -9,7 +9,7 @@ export type Say = {
   refuse?: boolean
   hang?: boolean
 }
-type Seen = { path: string; key: string; body: any; results: string[] }
+type Seen = { path: string; key: string; body: any; results: string[]; seconds: number }
 
 async function readBody(req: IncomingMessage) {
   let s = ''
@@ -57,7 +57,7 @@ export async function startFakeAi(brain: (turn: number, seen: Seen) => Say) {
                   ? [p.functionResponse.response.output ?? p.functionResponse.response.error]
                   : [],
               )
-    const seen = { path, key, body, results }
+    const seen = { path, key, body, results, seconds: Number(h['x-stainless-timeout']) }
     requests.push(seen)
     const say = brain(requests.length, seen)
     if (say.hang) return
@@ -107,6 +107,7 @@ export async function startFakeAi(brain: (turn: number, seen: Seen) => Say) {
       })
     else
       send({
+        ...(say.refuse && { promptFeedback: { blockReason: 'SAFETY' } }),
         candidates: say.refuse
           ? []
           : [

@@ -1,10 +1,11 @@
 // AI 없이 하는 진단. 빠른 버튼의 증상을 미터와 믹서 값으로 살펴 안내나 제안 카드를 만든다.
 // 카드는 AI 제안과 똑같이 안전 규칙을 거치고, 사람이 눌러야 적용된다.
-import { dbText, stripName } from '../../../../packages/shared/labels.ts'
+import { dbText, some, stripName } from '../../../../packages/shared/labels.ts'
 import {
   busPair,
   headamp,
   headampOf,
+  membersOf,
   mutedBy,
   OFF_DB,
   two,
@@ -255,7 +256,7 @@ export async function diagnose(
         text: `${name(ch)}: 메인으로 보내기가 꺼져 있습니다. 믹서에서 이 채널의 메인(LR) 할당을 켜 주세요.`,
       }
     const now = num(fader(ch))
-    const low = dcasOf(c, ch).filter((d) => num(fader(d)) < LOW_DB)
+    const low = dcasOf(values, ch).filter((d) => num(fader(d)) < LOW_DB)
     const peak = meter(ch)?.peak ?? 0
     const h = headampOf(values, n)
     const gain = h === undefined ? `/${ch}/preamp/trim` : `${headamp(h)}/gain`
@@ -311,7 +312,7 @@ export async function diagnose(
         effect: '이 소리만 조금 작아집니다.',
         items: [{ address: fader(ch), value: now - by('fader', 3) }],
       },
-      ...dcasOf(c, ch)
+      ...dcasOf(values, ch)
         .filter((d) => num(fader(d)) > QUIET_DB)
         .map((d) => ({
           title: `${name(d)} 전체 내리기`,
@@ -326,22 +327,28 @@ export async function diagnose(
     const heard = analysis.feedback().toSorted((a, b) => b.db - a.db)[0]
     const drafts: Draft[] = []
     // 조금 전에 올리거나 켠 것이 가장 흔한 원인
-    const raised = c.engine
+    const recent = c.engine
       .history(20)
       .filter(
         (e) =>
           !e.undone && e.result === 'ok' && e.source !== 'restore' && Date.now() - e.at < RECENT_MS,
       )
       .flatMap((e) => e.items)
-      .find(({ address, before, after }) => {
-        const kind = kindOf(address)!
-        if (kind === 'on') return after === true && values[address] === true
-        return (
-          ['fader', 'group', 'send', 'gain'].includes(kind) &&
-          after > before &&
-          num(address) > Number(before) + 0.5
-        )
-      })
+    // 다시 끄는 카드는 노래하는 사람 모두를 한꺼번에 끌 수 있어, 글로만 알리고 그 안에서 고른다
+    const freed = recent.find(
+      ({ address, after }) =>
+        kindOf(address) === 'muteGroup' && after === false && values[address] === false,
+    )?.address
+    const group = freed ? membersOf(values, 'mute', Number(freed.at(-1))) : []
+    const raised = recent.find(({ address, before, after }) => {
+      const kind = kindOf(address)!
+      if (kind === 'on') return after === true && values[address] === true
+      return (
+        ['fader', 'group', 'send', 'gain'].includes(kind) &&
+        after > before &&
+        num(address) > Number(before) + 0.5
+      )
+    })
     if (raised) {
       const { address, before } = raised
       const kind = kindOf(address) as 'on' | keyof Limits
@@ -365,7 +372,9 @@ export async function diagnose(
       return values[`${at}/on`] === false ? OFF_DB : num(`${at}/level`)
     }
     const heardThere = (id: string) => (meter(id)?.average ?? QUIET_DB) + sent(id)
-    const mics = playing(MICS).map((s) => s.id)
+    const all = playing(MICS).map((s) => s.id)
+    const inside = all.filter((id) => group.includes(id))
+    const mics = inside.length ? inside : all
     const mic = to
       ? mics
           .filter((id) => sent(id) > QUIET_DB)
@@ -423,6 +432,8 @@ export async function diagnose(
         heard
           ? `${heard.hz} Hz 근처에서 삐 소리(하울링)가 의심됩니다.`
           : '지금은 삐 소리가 잡히지 않습니다. 또 나면 바로 다시 눌러 주세요.',
+        freed &&
+          `조금 전에 푼 뮤트 그룹 ${freed.at(-1)}에서 다시 소리 나는 것: ${some(group.map(name))}.`,
         full &&
           `${name(mic!)}: 음색(EQ) 칸이 모두 쓰이는 중이라 그 음만 줄이는 카드는 만들지 않았습니다.`,
         idle.length > 0 &&
@@ -474,7 +485,7 @@ export async function diagnose(
     const groups = [1, 2, 3, 4, 5, 6, 7, 8]
       .map((d) => `dca/${d}`)
       .filter((d) => {
-        const members = channels.filter((s) => dcasOf(c, s.id).includes(d) && active(s.id))
+        const members = channels.filter((s) => dcasOf(values, s.id).includes(d) && active(s.id))
         return members.length > 0 && members.every((s) => BAND.includes(s.kind))
       })
     const lower = (groups.length ? groups : band.map((s) => s.id))

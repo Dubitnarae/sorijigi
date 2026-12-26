@@ -328,7 +328,7 @@ function Alerts() {
 }
 
 export function App() {
-  const [tab, setTab] = useState<Tab>('믹서')
+  const [picked, setTab] = useState<Tab>()
   const [view, setView] = useState<View>({
     bank: '',
     picked: 'ch/01',
@@ -343,6 +343,9 @@ export function App() {
   const needPin = useStore((s) => s.needPin)
   const service = useStore((s) => s.shared.service)
   const viewOnly = useStore((s) => s.shared.viewOnly)
+  const reporter = useStore((s) => s.reporter)
+  // 신고하러 들어온 사람이 좁은 화면에서 신고 칸을 찾지 않게 한다
+  const tab = picked ?? (reporter && matchMedia('(max-width: 1200px)').matches ? '대화' : '믹서')
   // 다른 역할로 다시 들어오면 못 쓰는 탭에 남아 있을 수 있다
   const shown = me && !tabsOf(me).includes(tab) ? '믹서' : tab
   if (needPin)
@@ -392,7 +395,7 @@ export function App() {
             ) : (
               <p className="page">
                 {online
-                  ? '믹서와 연결되기를 기다리는 중입니다.'
+                  ? '믹서와 연결되기를 기다리는 중입니다. 소리는 그대로 나옵니다. 급하면 믹서를 직접 만지고, 믹서의 전원과 랜선, 공유기를 확인해 주세요. 이어지면 저절로 돌아옵니다.'
                   : '방송실 PC에 소리지기가 켜져 있는지(꺼졌으면 다시 켜기), 이 기기의 Wi-Fi가 교회 것인지 확인해 주세요. 저절로 다시 이어집니다. 급하면 믹서를 직접 만지세요.'}
               </p>
             ))}
@@ -401,7 +404,7 @@ export function App() {
           {shown === '채널 맵' && <StripMap />}
           {shown === '설정' && <Settings connect={<Connect />} />}
         </main>
-        {role === 'reporter' && !me?.support ? (
+        {reporter ? (
           <ReportForm />
         ) : (
           <Chat shown={shown === '대화'} onSettings={() => setTab('설정')} />
