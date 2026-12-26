@@ -807,6 +807,7 @@ export async function startServer({
     },
     search: () => find(),
     undo: (who, id, confirmed) => engine.undo(who, Number(id), confirmed === true),
+    undoDiff: (who, id) => engine.undoDiff(who, Number(id)),
     history: () => engine.history(),
     snapshots: () => engine.snapshots(),
     takeSnapshot(_who, name) {

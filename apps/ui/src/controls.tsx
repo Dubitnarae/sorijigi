@@ -24,6 +24,8 @@ export const SCALES = {
 }
 
 const DRAG_MS = 120
+/** 이만큼은 움직여야 끌기로 본다(px) */
+const SLOP = 5
 
 export function Slider(p: {
   address: string
@@ -38,6 +40,8 @@ export function Slider(p: {
   const name = useStore((s) => label(s.values, address))
   const locked = useStore((s) => s.me?.role === 'reporter' || address in s.held)
   const [held, setHeld] = useState<number | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const drag = useRef<{ id: number; x: number; y: number; from: number; live?: boolean }>(null)
   const job = useRef({ next: null as number | null, busy: false, alive: true })
   useEffect(() => {
     const j = job.current
@@ -64,18 +68,63 @@ export function Slider(p: {
 
   const shown = held ?? value
   const last = scale.steps - 1
+  const step = shown === undefined ? 0 : Math.round(scale.toOsc(shown) * last)
+  const off = p.disabled || locked || value === undefined
+
+  /** 손을 댄 자리로 뛰지 않고 움직인 만큼만 바꾼다. 화면을 넘기려고 쓸거나 스친 것은 값을 바꾸지 않는다 */
+  function move(e: React.PointerEvent) {
+    const d = drag.current
+    if (off || d?.id !== e.pointerId) return
+    const [across, up] = [e.clientX - d.x, d.y - e.clientY]
+    const [by, aside] = p.vertical ? [up, across] : [across, up]
+    if (!d.live) {
+      if (Math.abs(by) < SLOP || Math.abs(by) <= Math.abs(aside)) return
+      Object.assign(d, { x: e.clientX, y: e.clientY, live: true })
+      return
+    }
+    const box = e.currentTarget.getBoundingClientRect()
+    const room = p.vertical ? box.height - 44 : box.width - 14 // 손잡이 크기를 뺀 길이
+    const next = Math.max(0, Math.min(last, Math.round(d.from + (by / room) * last)))
+    if (next !== step) void push(scale.fromOsc(next / last))
+  }
+  const drop = (e: React.PointerEvent) => {
+    if (drag.current?.id === e.pointerId) drag.current = null
+  }
+
   return (
-    <input
-      type="range"
-      className={p.vertical ? 'vertical' : p.className}
-      min={0}
-      max={last}
-      value={shown === undefined ? 0 : Math.round(scale.toOsc(shown) * last)}
-      disabled={p.disabled || locked || value === undefined}
-      aria-label={name}
-      aria-valuetext={shown === undefined ? '' : valueText(address, shown)}
-      onChange={(e) => push(scale.fromOsc(Number(e.target.value) / last))}
-    />
+    <span
+      className={`slide ${p.vertical ? 'tall' : ''} ${p.className ?? ''}`}
+      onPointerDown={(e) => {
+        if (off || e.button || drag.current) return
+        // 좁은 팬 줄은 화면을 넘기는 자리이기도 해서, 손으로는 손잡이를 잡았을 때만 움직인다
+        const grip = (e.target as Element).className === 'grip'
+        if (p.className === 'panner' && e.pointerType !== 'mouse' && !grip) return
+        e.preventDefault()
+        e.currentTarget.setPointerCapture(e.pointerId)
+        input.current?.focus({ preventScroll: true })
+        drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, from: step }
+      }}
+      onPointerMove={move}
+      onPointerUp={drop}
+      onPointerCancel={drop}
+    >
+      {/* 마우스와 손은 위에서 받고, 여기로는 키보드와 화면 읽기 프로그램만 온다 */}
+      <input
+        ref={input}
+        type="range"
+        className={p.vertical ? 'vertical' : p.className}
+        min={0}
+        max={last}
+        value={step}
+        disabled={off}
+        aria-label={name}
+        aria-valuetext={shown === undefined ? '' : valueText(address, shown)}
+        onChange={(e) => push(scale.fromOsc(Number(e.target.value) / last))}
+      />
+      {p.className === 'panner' && (
+        <i className="grip" style={{ '--at': step / last } as React.CSSProperties} />
+      )}
+    </span>
   )
 }
 

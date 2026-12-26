@@ -5,6 +5,7 @@ import {
   ROLES,
   SCENES,
   two,
+  UNDO,
   type Me,
   type MixerInfo,
   type Role,
@@ -19,7 +20,7 @@ import { ServiceButton } from './Service.tsx'
 import { ReportForm, Reports } from './Report.tsx'
 import { Settings, StripMap } from './Setup.tsx'
 import { SupportBar } from './Support.tsx'
-import { api, ask, toast as tell, tryCall, undo, useStore } from './store.ts'
+import { api, ask, toast as tell, tryCall, undo, undoAsked, useStore } from './store.ts'
 
 type Tab = '믹서' | '상세' | '점검' | '대화' | '기록' | '채널 맵' | '설정'
 /** 대화 탭은 채팅을 옆에 둘 수 없는 작은 화면에만 나온다 */
@@ -43,11 +44,19 @@ const ICONS: Record<Tab, string> = {
 /** 마지막 변경 되돌리기. 바꾼 뒤 10초 동안 눈에 띄게 한다 */
 function UndoButton() {
   // 되돌리기 자체는 다시 되돌릴 대상으로 세지 않는다
-  const last = useStore((s) => s.log.find((e) => !e.undone && e.source !== 'restore'))
-  const what = useStore((s) => (last ? label(s.values, last.items[0].address) : ''))
+  const last = useStore((s) => s.log.find((e) => !e.undone && e.reason !== UNDO))
+  const mine = useStore((s) => last?.who === s.me?.name)
+  const what = useStore((s) => {
+    if (!last) return ''
+    const more = last.items.length - 1
+    const first = label(s.values, last.items[0].address)
+    return more ? last.reason || `${first} 외 ${more}개` : first
+  })
+  const [busy, setBusy] = useState(false)
   const [fresh, setFresh] = useState(false)
   useEffect(() => {
-    const left = last ? last.at + 10_000 - Date.now() : 0
+    // 기기 시계가 달라 앞으로도 뒤로도 어긋날 수 있다
+    const left = last ? 10_000 - Math.abs(Date.now() - last.at) : 0
     setFresh(left > 0)
     if (left <= 0) return
     const timer = setTimeout(() => setFresh(false), left)
@@ -56,9 +65,15 @@ function UndoButton() {
   return (
     <button
       className={fresh ? 'primary' : ''}
-      disabled={!last}
+      disabled={!last || busy}
       title={what}
-      onClick={() => last && undo(last.id)}
+      onClick={async () => {
+        if (!last) return
+        setBusy(true)
+        // 방금 내가 한 것은 바로, 나머지는 누가 언제 한 무엇인지 보여 주고
+        await (fresh && mine && last.source !== 'restore' ? undo(last.id) : undoAsked(last))
+        setBusy(false)
+      }}
     >
       되돌리기{fresh && `: ${what}`}
     </button>

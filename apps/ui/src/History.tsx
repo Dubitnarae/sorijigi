@@ -10,7 +10,7 @@ import {
   type Value,
 } from '../../../packages/shared/mixer.ts'
 import { HandoverCard } from './Service.tsx'
-import { api, ask, toast, tryCall, undo, useStore } from './store.ts'
+import { api, ask, toast, tryCall, undo, undoAsked, useStore } from './store.ts'
 
 const when = (at: number) =>
   new Date(at).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'medium' })
@@ -233,7 +233,11 @@ export function History() {
               {e.undone ? (
                 <small>되돌림</small>
               ) : (
-                !support && <button onClick={() => undo(e.id)}>되돌리기</button>
+                !support && (
+                  <button onClick={() => (e.items.length > 1 ? undoAsked(e) : undo(e.id))}>
+                    되돌리기
+                  </button>
+                )
               )}
             </li>
           ))}

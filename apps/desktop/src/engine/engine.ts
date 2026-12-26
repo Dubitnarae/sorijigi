@@ -1,21 +1,22 @@
 // 변경 엔진: 믹서에 쓰는 유일한 곳. 검사 → 이전 값 저장 → 실행(램프) → 다시 읽어 확인 → 기록
 import { label } from '../../../../packages/shared/labels.ts'
-import type {
-  ChangeItem,
-  ChangeResult,
-  DiffItem,
-  Limits,
-  LogEntry,
-  Snapshot,
-  Source,
-  Value,
-  Values,
-  Who,
+import {
+  UNDO,
+  type ChangeItem,
+  type ChangeResult,
+  type DiffItem,
+  type Limits,
+  type LogEntry,
+  type Snapshot,
+  type Source,
+  type Value,
+  type Values,
+  type Who,
 } from '../../../../packages/shared/mixer.ts'
 import type { Db } from '../db/db.ts'
 import type { X32Client } from '../mixer/client.ts'
 import { LEAVES, normalize, ramp, same } from '../mixer/params.ts'
-import { check, kindOf, type Verdict } from './rules.ts'
+import { check, kindOf, opens, type Verdict } from './rules.ts'
 
 const TOTAL_WINDOW_MS = 30_000
 const MERGE_MS = 2000 // 페이더를 끄는 동안의 변경은 기록 한 줄로 모은다
@@ -120,7 +121,10 @@ export class ChangeEngine {
         return refuse(`${label(values, address)} 값이 그사이 바뀌었습니다. 다시 물어봐 주세요.`)
       if (moved)
         question ||= `${label(values, address)} 값이 그사이 다른 곳에서 바뀌었습니다. 덮어쓸까요?`
-      const v = this.verdict(req, address, to, current)
+      // 되돌리기도 소리를 켤 때는 묻는다. 복원은 바뀔 목록을 보고 승인받으므로 묻지 않는다
+      const v =
+        this.verdict(req, address, to, current) ??
+        (req.undoes && !same(address, to, current) ? opens(address, to) : undefined)
       if (v?.need === 'no')
         return {
           ...refuse(`${label(values, address)}: ${v.text}`),
@@ -236,15 +240,26 @@ export class ChangeEngine {
   async undo(who: Who, id: number, confirmed = false): Promise<ChangeResult> {
     const e = this.entry(id)
     if (!e || e.undone) return refuse('이미 되돌린 변경입니다.')
+    // 프리셋처럼 여럿일 때 하나가 막혔다고 나머지까지 못 되돌리면 안 된다
+    const free = e.items.filter(
+      (i) => !this.verdict({ who, source: 'restore' }, i.address, i.before, i.after),
+    )
+    const items = free.length ? free : e.items
     return this.apply({
       who,
       source: 'restore',
-      reason: '되돌리기',
-      items: e.items.map((i) => ({ address: i.address, value: i.before })),
-      expected: new Map(e.items.map((i) => [i.address, i.after])),
+      reason: UNDO,
+      items: items.map((i) => ({ address: i.address, value: i.before })),
+      expected: new Map(items.map((i) => [i.address, i.after])),
       confirmed,
       undoes: id,
     })
+  }
+
+  /** 기록 하나를 되돌리면 무엇이 바뀌는지 */
+  undoDiff(who: Who, id: number): DiffItem[] {
+    const items = this.entry(id)?.items ?? []
+    return this.compare(who, Object.fromEntries(items.map((i) => [i.address, i.before])))
   }
 
   /** 두 시각 사이의 기록. 오래된 것부터 */

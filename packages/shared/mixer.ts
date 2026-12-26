@@ -76,6 +76,8 @@ export type UpdateState = {
 }
 export type Source = 'manual' | 'proposal' | 'restore'
 export type ChangeItem = { address: string; value: Value }
+/** 되돌리기가 남기는 이유. 프리셋·스냅샷 복원도 source 가 restore 라 이것으로 가른다 */
+export const UNDO = '되돌리기'
 /** 변경 이력 한 줄. 되돌리기는 before 로 한다 */
 export type LogEntry = {
   id: number
@@ -195,6 +197,7 @@ export type Api = {
   search: () => MixerInfo[]
   change: (items: ChangeItem[], confirmed?: boolean) => ChangeResult
   undo: (id: number, confirmed?: boolean) => ChangeResult
+  undoDiff: (id: number) => DiffItem[]
   history: () => LogEntry[]
   snapshots: () => Snapshot[]
   takeSnapshot: (name: string) => void

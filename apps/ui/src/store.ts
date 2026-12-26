@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { label, valueText } from '../../../packages/shared/labels.ts'
 import {
   DEFAULT_LIMITS,
   HOLD_MS,
@@ -251,7 +252,38 @@ async function confirmed(run: (yes: boolean) => Promise<ChangeResult>): Promise<
   }
 }
 export const change = (items: ChangeItem[]) => confirmed((yes) => api.change(items, yes))
-export const undo = (id: number) => confirmed((yes) => api.undo(id, yes))
+export const undo = async (id: number, seen = false) => {
+  let done: LogEntry | null = null
+  const ok = await confirmed(async (yes) => {
+    const r = await api.undo(id, yes || seen)
+    if (r.ok) done = r.entry
+    return r
+  })
+  if (ok) toast(`되돌렸습니다. ${done ? changes(done) : ''}`)
+  return ok
+}
+const changes = ({ items: [i, ...more] }: LogEntry) =>
+  `${label(store.values, i.address)} → ${valueText(i.address, i.after)}${more.length ? ` 외 ${more.length}개` : ''}`
+
+/** 누가 언제 한 무엇인지, 여럿이면 바뀔 것을 모두 보여 주고 되돌린다 */
+export async function undoAsked(e: LogEntry) {
+  const list = await tryCall(api.undoDiff(e.id))
+  if (!list) return
+  const when = new Date(e.at).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
+  const lines = list.map(
+    (i) =>
+      `${label(store.values, i.address)}: ${valueText(i.address, i.from)} → ${valueText(i.address, i.to)}${i.blocked ? ` (제외: ${i.blocked})` : ''}`,
+  )
+  const text = [`되돌릴 것: ${when}`, e.who, e.reason].filter(Boolean).join(' · ')
+  if (
+    !(await ask(
+      [text, ...(lines.length ? lines : ['지금 값과 같아 바뀌는 것이 없습니다.'])].join('\n'),
+    ))
+  )
+    return
+  // 바뀔 값을 이미 보고 승인했으므로 또 묻지 않는다
+  await undo(e.id, true)
+}
 export const applyProposal = (chatId: number, option: number, half: boolean) =>
   confirmed((yes) => api.applyProposal(chatId, option, half, yes))
 /** 실패하면 이유를 보여 주고 undefined */

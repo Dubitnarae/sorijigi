@@ -98,6 +98,14 @@ export function halfway(address: string, from: Value, to: Value): Value {
   return start + (Math.max(to as number, quiet) - start) / 2
 }
 
+/** 꺼진 소리가 켜지는 변경이면 묻는 글 */
+export function opens(address: string, to: Value): Verdict {
+  const kind = kindOf(address)
+  if (kind === 'on' && to) return confirm('소리를 켭니다. 열린 마이크는 삐 소리가 날 수 있습니다.')
+  if (kind === 'muteGroup' && !to) return confirm('이 그룹의 소리를 모두 켭니다.')
+  if (kind === 'main' && to === true) return confirm('메인 소리를 켭니다.')
+}
+
 export function check(c: Check): Verdict {
   const kind = kindOf(c.address)
   const lock = locked(kind, c)
@@ -113,9 +121,8 @@ export function check(c: Check): Verdict {
     case 'pan':
       return // 소리 크기가 거의 그대로라 한도를 두지 않는다
     case 'on':
-      return c.to ? confirm('소리를 켭니다. 열린 마이크는 삐 소리가 날 수 있습니다.') : undefined
     case 'muteGroup':
-      return c.to ? undefined : confirm('이 그룹의 소리를 모두 켭니다.')
+      return opens(c.address, c.to)
     case 'phantom':
       return confirm('마이크 전원을 바꾸면 큰 잡음이 날 수 있습니다. 먼저 소리를 꺼 주세요.')
     case 'eqShape':
@@ -130,9 +137,7 @@ export function check(c: Check): Verdict {
         : undefined
     case 'main':
       if (typeof c.to !== 'boolean') return limit(c, 'group')
-      return confirm(
-        c.to ? '메인 소리를 켭니다.' : '메인 소리를 끕니다. 예배당 전체가 조용해집니다.',
-      )
+      return opens(c.address, c.to) ?? confirm('메인 소리를 끕니다. 예배당 전체가 조용해집니다.')
     case 'gain':
       if (c.clipping && (c.to as number) > (c.now as number))
         return no('지금 소리가 찌그러지고 있어 더 올릴 수 없습니다.')
@@ -155,13 +160,14 @@ function limit(c: Check, name: keyof Limits): Verdict {
   const [to, now, before] = [c.to, c.now, c.before].map((v) => Math.max(v as number, quiet))
   // 사람이 소리를 줄이는 것은 위험이 낮고 급할 때 바로 되어야 한다
   const freeDown = c.source === 'manual' && name !== 'eqGain'
+  if (freeDown && to <= now) return
   const once = c.limits[name][mode]
   const total = c.limits.total[mode]
   const slack = 0.15 // 믹서 눈금 반올림
 
   // 방금 있던 자리로 돌아가는 것은 한도로 세지 않는다
   const up = to - Math.max(now, before)
-  const down = freeDown ? 0 : Math.min(now, before) - to
+  const down = Math.min(now, before) - to
   if (Math.max(up, down) > once + slack) return no(`한 번에 ${once} dB까지만 바꿀 수 있습니다.`)
   const moved = freeDown ? to - before : Math.abs(to - before)
   if (moved > total + slack)

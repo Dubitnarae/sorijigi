@@ -418,14 +418,27 @@ main.syncing {
 }
 
 /* 가운데 금이 있는 좌우 막대 */
-.pan .panner {
+.slide input.panner {
   appearance: none;
-  display: block;
-  width: calc(100% - 4px);
-  margin: 0 2px;
   background:
     linear-gradient(#8a919c, #8a919c) center / 2px 16px no-repeat,
     linear-gradient(#0d0f12, #0d0f12) center / 100% 6px no-repeat;
+}
+
+.slide.panner {
+  position: relative;
+  margin: 0 2px;
+  touch-action: pan-x;
+}
+
+/* 손으로 잡는 자리. 이 밖에서 쓸면 채널이 넘어간다 */
+.grip {
+  position: absolute;
+  top: 0;
+  left: calc(var(--at) * (100% - 14px) - 8px);
+  width: 30px;
+  height: 100%;
+  touch-action: none;
 }
 
 .panner::-webkit-slider-thumb {
@@ -445,12 +458,12 @@ main.syncing {
   background: linear-gradient(90deg, #e4e8ee 38%, var(--c) 38% 62%, #c3c9d2 62%);
 }
 
-.panner:focus-visible {
+input.panner:focus-visible {
   outline: 2px solid #8fb4f0;
   border-radius: 5px;
 }
 
-.panner:disabled {
+input.panner:disabled {
   opacity: 0.5;
 }
 
@@ -476,9 +489,24 @@ main.syncing {
   display: none;
 }
 
-.fader input {
+/* 끌기는 이 상자가 받는다. 끄는 방향이 아닌 쪽으로 쓸면 화면이 넘어간다 */
+.slide {
+  display: block;
+  touch-action: pan-y;
+}
+
+.slide.tall {
   flex: 0 1 44px;
   min-width: 36px;
+  touch-action: pan-x;
+}
+
+.slide input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  pointer-events: none;
 }
 
 input[type='range'] {
@@ -539,9 +567,7 @@ input.vertical {
   appearance: none;
   writing-mode: vertical-lr;
   direction: rtl;
-  width: 44px;
   height: 100%;
-  margin: 0;
   background: linear-gradient(#0d0f12, #0d0f12) center / 6px 100% no-repeat;
 }
 
@@ -635,7 +661,7 @@ output {
   text-overflow: ellipsis;
 }
 
-.row input[type='range'] {
+.row .slide {
   grid-column: 3;
 }
 
@@ -713,10 +739,8 @@ td {
   text-align: left;
 }
 
-td input[type='range'] {
-  width: 100%;
+td .slide {
   min-width: 80px;
-  display: block;
 }
 
 .page {
@@ -807,6 +831,13 @@ dialog {
 
 dialog::backdrop {
   background: #000a;
+}
+
+/* 되돌릴 것이 여럿이면 한 줄에 하나씩 */
+dialog p {
+  max-height: 60vh;
+  overflow-y: auto;
+  white-space: pre-line;
 }
 
 dialog button {
@@ -1012,11 +1043,6 @@ output .by {
   white-space: normal;
 }
 
-/* 옆으로 넘기려고 쓸다가 페이더가 움직이지 않게 한다 */
-input.vertical {
-  touch-action: pan-x;
-}
-
 @media (min-width: 1201px) {
   .small-only {
     display: none;
@@ -1156,6 +1182,11 @@ input.vertical {
 
   .strip {
     flex-basis: 80px;
+  }
+
+  /* 줄이 좁아 손잡이가 넘기는 손에 걸린다. 팬은 상세 탭에서 바꾼다 */
+  .grip {
+    display: none;
   }
 
   .mixer:has(.with-side) {

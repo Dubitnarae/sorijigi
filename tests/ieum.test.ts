@@ -1,5 +1,5 @@
 // 이음 창구: 이음길만 붙을 수 있고, 정해 둔 동작만 되며, 믹서 값을 바꾸는 길이 없다.
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
