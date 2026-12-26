@@ -1,7 +1,6 @@
 // AI 대화: 질문을 받아 도구를 오가며 답이나 제안 카드를 만든다. 적용은 사람이 누를 때 변경 엔진이 한다.
 import {
   BACKUPS_MAX,
-  isFree,
   PROVIDERS,
   type AiSettings,
   type AiSlot,
@@ -469,7 +468,7 @@ export class Assistant {
         const next = this.#start(slot, {
           system:
             '너는 교회 방송실의 음향 도우미다. 예배 동안 믹서에서 바뀐 내용을 다음 봉사자에게 넘기는 글을 쓴다. 한국어 존댓말, 쉬운 일상어, 한 단락으로 다섯 문장 안팎. 적힌 사실만 쓰고 원인을 지어내지 않는다. 다음에 확인할 것이 있으면 마지막에 한 문장으로 적는다. 표나 마크다운 기호를 쓰지 않는다.',
-          history: [{ role: 'user', text: facts(this.#settings.hideNames || isFree(slot)) }],
+          history: [{ role: 'user', text: facts(this.#settings.hideNames) }],
           tools: [],
           signal: AbortSignal.timeout(60_000),
         })
@@ -501,7 +500,7 @@ export class Assistant {
   }
 
   async #answer(who: Who, slot: AiSlot, talk: ChatItem[], signal: AbortSignal, net: Net) {
-    const hide = this.#settings.hideNames || isFree(slot)
+    const hide = this.#settings.hideNames
     const { model } = slot
     const c = this.#context(who, hide)
     const { clean, asNumbers } = this.#hider(hide ? c.real : undefined)
@@ -513,7 +512,7 @@ export class Assistant {
         limits: this.#d.limits(),
         strips: usedStrips(c.real, c.strips, c.hideNames),
         note: c.hideNames ? '' : this.#settings.note,
-        // 장비와 증상 사전은 무료 AI 에도 보낸다(사용자 결정). 채널 이름만 번호로 바꾼다
+        // 이름을 숨겨도 장비와 증상 사전은 보낸다(사용자 결정). 채널 이름만 번호로 바꾼다
         gear: asNumbers(gear),
         ours: symptoms.map((s) => ({ say: asNumbers(s.say), todo: asNumbers(s.todo) })),
         past: this.#past().map(

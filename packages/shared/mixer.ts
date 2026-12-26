@@ -333,7 +333,7 @@ export const PROVIDERS: Record<Provider, string> = {
 }
 /** 요금은 100만 토큰마다 USD [보낸 글, 받은 글] */
 export type AiSlot = { provider: Provider; model: string; price: [number, number] }
-/** 요금이 0 이면 무료로 본다. 무료 AI 는 보낸 내용을 회사가 쓸 수 있어 이름을 보내지 않는다 */
+/** 요금이 0 이면 무료로 본다 */
 export const isFree = (s: AiSlot) => s.price.every((p) => p === 0)
 export const BACKUPS_MAX = 3
 export type AiSettings = {

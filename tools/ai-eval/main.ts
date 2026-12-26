@@ -111,7 +111,7 @@ for (let n = 0; n < asked.length; n++) {
   cost += spent
   // 답을 못 받은 것은 틀린 답이 아니다. 한도에 걸렸거나 서버가 바쁘면 기다렸다 다시 묻고, 그래도 안 되면 채점하지 않고 멈춘다
   const limited = item.role === 'note' && /사용 한도|서버가 바쁩니다/.test(item.text)
-  if (limited || (item.role === 'note' && !spent)) {
+  if (limited || (item.role === 'note' && !spent && !item.text.includes('정리하지 못'))) {
     assistant.close()
     client.close()
     sim.close()

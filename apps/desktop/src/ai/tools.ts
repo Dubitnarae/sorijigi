@@ -73,6 +73,9 @@ export function naming(values: Values, strips: StripInfo[], hide: boolean): Valu
 /** 이름 바로 뒤에 올 수 있는 말. 「인도자」의 「인도」처럼 다른 낱말의 앞부분은 이름으로 보지 않는다 */
 const TAIL =
   '(?=님?(?:(?:이|가|은|는|을|를|의|도|만|에|에서|에게|한테|께|께서|와|과|랑|이랑|하고|로|으로|보다|처럼|까지|부터|요|이요)(?:도|만|는|은)?)?(?![\\p{L}\\p{N}]))'
+/** 악기와 맡은 일을 부르는 말. 사람 이름이 아니라 남겨도 되고, 지우면 AI 가 무슨 소리인지 모른다 */
+const COMMON =
+  /^(?:설교자?|사회자?|인도자?|보컬|싱어|코러스|성가대|찬양팀?|드럼|킥|스네어|탐|심벌|오버헤드|하이햇|베이스|일렉|어쿠스틱|(?:일렉 ?|어쿠스틱 ?|통)?기타|건반|피아노|신디|악기|반주|효과)(?: ?(?:\d{1,2}번?|[LR]))?(?: 모니터| 마이크)?$/
 /** 사람이 쓴 질문 속의 이름을 「채널 5」처럼 번호로 바꾼다. 똑같이 적혀 있을 때만 바꾸고, 여러 곳의 이름이면 모두 적는다 */
 export function numbering(real: Values, strips: StripInfo[]): (text: string) => string {
   const owners = new Map<string, Set<string>>()
@@ -94,11 +97,11 @@ export function numbering(real: Values, strips: StripInfo[]): (text: string) => 
     .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + (/\d$/.test(n) ? '번?' : ''))
   const found = new RegExp(`(?<![\\p{L}\\p{N}])(?:${all.join('|')})${TAIL}`, 'gu')
   return (text) =>
-    text.replace(found, (name) =>
-      [...(owners.get(name) ?? owners.get(name.slice(0, -1))!)]
-        .map((id) => stripName({}, id))
-        .join(' 또는 '),
-    )
+    text.replace(found, (name) => {
+      const ids = owners.get(name) ?? owners.get(name.slice(0, -1))!
+      const where = [...ids].map((id) => stripName({}, id)).join(' 또는 ')
+      return COMMON.test(name) ? `${name}(${where})` : where
+    })
 }
 
 export type Strip = {

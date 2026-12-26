@@ -581,7 +581,7 @@ test('답을 막거나 사람이 멈추면 다음 모델로 넘기지 않고, �
   expect((await call('saveAi', { ...settings('claude'), backups: many })).error).toContain('3개')
 })
 
-test('무료 모델에는 이름을 보내지 않는다. 앞선 답과 빠른 버튼 글에 든 이름도 지운다', async () => {
+test('무료 모델에도 이름을 보내고, 숨기기를 켜면 앞선 답과 빠른 버튼 글에 든 이름도 지운다', async () => {
   const strip = {
     id: 'ch/04',
     kind: '보컬',
@@ -601,6 +601,16 @@ test('무료 모델에는 이름을 보내지 않는다. 앞선 답과 빠른 �
   await use('gemini', {
     fast: { provider: 'gemini', model: 'gemini-x', price: FREE },
     note: '울림',
+  })
+  await ask('아직 작아요')
+  expect(JSON.stringify(ai.requests[0].body)).toMatch(
+    /김철수[^]*우리 교회 메모|우리 교회 메모[^]*김철수/,
+  )
+  ai.requests.length = 0
+  await use('gemini', {
+    fast: { provider: 'gemini', model: 'gemini-x', price: FREE },
+    note: '울림',
+    hideNames: true,
   })
   await ask('아직 작아요')
   const sent = JSON.stringify(ai.requests.map((r) => r.body))
@@ -627,13 +637,13 @@ test('이름을 숨길 때 질문 속 이름은 똑같이 적혀 있으면 번�
     return JSON.stringify(ai.requests.at(-1)!.body.messages)
   }
   expect(await sent('싱어 3이 안 들려요. 인도자 모니터도 작대요')).toContain(
-    '채널 5이 안 들려요. 버스 2도 작대요',
+    '싱어 3(채널 5)이 안 들려요. 인도자 모니터(버스 2)도 작대요',
   )
-  expect(await sent('싱어 3번이 커요')).toContain('채널 5이 커요')
+  expect(await sent('싱어 3번이 커요')).toContain('싱어 3번(채널 5)이 커요')
   expect(JSON.stringify(ai.requests.at(-1)!.body)).toContain('짐작하지 말고 번호로 되묻는다')
   // 다른 낱말의 앞부분, 숫자뿐인 이름은 그대로
   expect(await sent('인도자가 작고 설교자는 3 dB 커요. 싱어 34는요?')).toContain(
-    '채널 3 또는 채널 8 또는 채널 19 또는 버스 2 또는 DCA 6가 작고 설교자는 3 dB 커요. 싱어 34는요?',
+    '인도자(채널 3 또는 채널 8 또는 채널 19 또는 버스 2 또는 DCA 6)가 작고 설교자는 3 dB 커요. 싱어 34는요?',
   )
   // 화면의 대화에는 쓴 그대로 남는다
   expect(chat.items.some((i) => i.text.includes('싱어 3이 안 들려요'))).toBe(true)
@@ -721,7 +731,7 @@ test('적용하고 조금 뒤 소리를 다시 재서 카드에 적고, 되돌�
   expect(last().proposal!.check).toBeUndefined()
 })
 
-test('알려 준 결과는 새 대화와 재시작 뒤에도 AI 가 보고, 무료 AI 에는 이름 없이 간다', async () => {
+test('알려 준 결과는 새 대화와 재시작 뒤에도 AI 가 보고, 숨기면 이름 없이 간다', async () => {
   const strip = { id: 'ch/04', kind: '보컬', grp: '', place: '', memo: '', protected: false }
   await call('saveStrip', { ...strip, name: '김철수' })
   await use()
@@ -741,7 +751,7 @@ test('알려 준 결과는 새 대화와 재시작 뒤에도 AI 가 보고, 무�
     /김철수가 안 들려요.*김철수 올리기 \(\/ch\/04\/mix\/fader 0 → 1\): 좋아졌/,
   )
   expect(past().system).not.toContain('모자란다고')
-  await use('gemini', { fast: { provider: 'gemini', model: 'gemini-x', price: FREE } })
+  await use('claude', { hideNames: true })
   await ask('또 안 들려요')
   const sent = JSON.stringify(past())
   expect(sent).toContain('좋아졌다고 함')
@@ -749,7 +759,7 @@ test('알려 준 결과는 새 대화와 재시작 뒤에도 AI 가 보고, 무�
   expect(sent).not.toContain('김철수')
 })
 
-test('장비와 증상 사전은 무료 AI 에도 가되 채널 이름은 번호로 바뀐다', async () => {
+test('장비와 증상 사전은 이름을 숨겨도 가되 채널 이름은 번호로 바뀐다', async () => {
   const strip = { id: 'ch/04', kind: '보컬', grp: '', place: '', memo: '', protected: false }
   await call('saveStrip', { ...strip, name: '김철수' })
   const church = {
@@ -762,7 +772,7 @@ test('장비와 증상 사전은 무료 AI 에도 가되 채널 이름은 번호
   expect((await call('saveChurch', wrong)).error).toContain('모두 적어')
   expect((await call('saveChurch', { gear: 1, symptoms: null })).error).toBeTruthy()
   expect(shared.church).toEqual(church)
-  await use('gemini', { fast: { provider: 'gemini', model: 'gemini-x', price: FREE } })
+  await use('claude', { hideNames: true })
   brain = () => ({ text: '네' })
   await ask('안녕하세요')
   const sent = JSON.stringify(ai.requests.at(-1)!.body)
