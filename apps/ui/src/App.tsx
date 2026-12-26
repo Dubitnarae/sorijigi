@@ -16,7 +16,7 @@ import { History } from './History.tsx'
 import { LineCheck } from './LineCheck.tsx'
 import { Login } from './Login.tsx'
 import { DetailPage, Mixer, MuteGroups, type View } from './Mixer.tsx'
-import { ServiceButton } from './Service.tsx'
+import { Ending, ServiceButton } from './Service.tsx'
 import { ReportForm, Reports } from './Report.tsx'
 import { Settings, StripMap } from './Setup.tsx'
 import { SupportBar } from './Support.tsx'
@@ -365,6 +365,7 @@ export function App() {
           <span>보기만 하는 중 — 이 프로그램으로는 믹서가 바뀌지 않습니다</span>
         </div>
       )}
+      <Ending />
       <SupportBar />
       <Reports onAsk={() => setTab('대화')} />
       {/* 다 읽기 전에는 만질 수 없게 한다 */}

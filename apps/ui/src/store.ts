@@ -60,6 +60,7 @@ let store: Store = {
   values: {},
   shared: {
     service: false,
+    ending: false,
     support: false,
     viewOnly: false,
     demo: null,
@@ -129,16 +130,25 @@ const ENDED = 4001 // 서버가 세션을 끝냄(강제 끊기, 시간 지남, P
 /** 원격 지원 링크의 열쇠. # 뒤의 글은 브라우저가 주소에 실어 보내지 않아 중간 기록에 남지 않는다 */
 export const supportKey = location.hash.slice(1)
 
+/** 데모에서 받은 열쇠는 데모가 끝나면 쓸모없다. 실제 열쇠를 덮어쓰면 데모 뒤에 PIN 을 다시 넣어야 한다 */
+const TOKENS = ['token', 'demoToken']
+let used = TOKENS[0]
 /** 지난번에 받은 열쇠가 있으면 PIN 없이 들어간다 */
 async function enter() {
-  const token = supportKey || localStorage.getItem('token')
-  const ok = token && (await api.resume(token).catch(() => false))
-  if (!ok) set({ online: true, needPin: true })
+  for (const name of TOKENS) {
+    const token = supportKey || localStorage.getItem(name)
+    if (!token || !(await api.resume(token).catch(() => false))) continue
+    used = name
+    return
+  }
+  set({ online: true, needPin: true })
 }
 /** 안 되면 이유를 돌려준다 */
 export async function login(name: string, pin: string): Promise<string | undefined> {
   try {
-    localStorage.setItem('token', await api.login(name, pin))
+    const token = await api.login(name, pin)
+    used = TOKENS[store.shared.demo ? 1 : 0]
+    localStorage.setItem(used, token)
     localStorage.setItem('name', name)
   } catch (e) {
     return (e as Error).message
@@ -187,7 +197,7 @@ function open() {
   quiet = 0
   beat = undefined
   ws.onclose = (e) => {
-    if (e.code === ENDED) localStorage.removeItem('token')
+    if (e.code === ENDED) localStorage.removeItem(used)
     lost()
     setTimeout(open, 1000)
   }

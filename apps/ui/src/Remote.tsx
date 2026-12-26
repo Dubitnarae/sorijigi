@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { encode } from 'uqr'
 import { ROLES, type Role } from '../../../packages/shared/mixer.ts'
 import { api, ask, toast, tryCall, useStore } from './store.ts'
@@ -64,6 +64,8 @@ export function Remote() {
   const local = useStore((s) => s.me?.local)
   const [picked, setPicked] = useState(0)
   const [busy, setBusy] = useState(false)
+  // 공유기가 PC 주소를 바꿨을 수 있어, QR 을 보여 줄 때마다 다시 묻는다
+  useEffect(() => void api.tellRemote().catch(() => {}), [])
   if (!remote) return null
   const url = remote.urls[picked] ?? remote.urls[0]
   return (
@@ -126,7 +128,10 @@ export function Remote() {
             <span>
               {d.name} · {ROLES[d.role]}{' '}
               <small className="dim">
-                {d.ip} · {d.online ? '접속 중' : '화면 닫음'}
+                {d.ip} ·{' '}
+                {d.online
+                  ? '접속 중'
+                  : `화면 닫음, 마지막 ${new Date(d.seen).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })}`}
               </small>
             </span>
             <button onClick={() => tryCall(api.kick(d.id))}>끊기</button>

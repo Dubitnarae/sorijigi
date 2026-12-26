@@ -65,6 +65,7 @@ const SLOT_MS = 5000
 const PING_MS = 10_000
 const BEAT_MS = 1000
 const MAX_REPORTS = 20
+const REPORT_MS = 5000
 const KICKED = 4001
 const SUPPORT_MS = 3600_000
 const GOODBYE_MS = 500
@@ -102,6 +103,8 @@ type Peer = {
   seen: boolean
   outside?: boolean
 }
+/** 사람 이름이 아니라 프로그램이 쓰는 이름 */
+const PROGRAMS = [PC_NAME, SUPPORT_NAME, '이음길']
 /** 신고자가 부를 수 있는 기능. 나머지는 모두 막는다 */
 const REPORTER_CAN = new Set<keyof Api>(['report', 'logout', 'logError'])
 /** 원격 지원이 부를 수 있는 기능. 믹서를 바꾸는 것은 하나도 없다 */
@@ -110,7 +113,7 @@ const SUPPORT_CAN = new Set<keyof Api>(['history', 'precheck', 'diagnose', 'say'
 const MIXES = new Set<keyof Api>(['change', 'undo', 'restore', 'loadPreset', 'applyProposal'])
 const LATE_BEATS = 3
 /** 화면이 저절로 부르거나 너무 잦아 기록하지 않는 기능. 변경은 변경 이력에 남는다 */
-const QUIET = new Set<keyof Api>(['change', 'history', 'handover', 'logError'])
+const QUIET = new Set<keyof Api>(['change', 'history', 'handover', 'logError', 'tellRemote'])
 
 /** 데모 예시 믹서의 채널 맵 */
 export const DEMO_STRIPS = [
@@ -181,6 +184,13 @@ export async function startServer({
   const settings = config(db)
   let analysis = new Analysis()
   let newMeters = false
+  let newChat = false
+  /** 한꺼번에 여러 번 바뀌어도(카드 여러 장이 만료될 때) 긴 대화를 한 번만 보낸다 */
+  const tellChat = () => {
+    if (!newChat) return
+    newChat = false
+    broadcast({ t: 'chat', chat: assistant.chat() })
+  }
   let alerts: Alert[] = []
   const channelsOf = (address: string) => {
     const head = address.match(/^\/headamp\/(\d{3})/)
@@ -224,7 +234,7 @@ export async function startServer({
     limits: settings.limits,
     secret,
     baseURL: aiURL,
-    onChat: () => broadcast({ t: 'chat', chat: assistant.chat() }),
+    onChat: () => (newChat = true),
   })
 
   const files = async (req: IncomingMessage, res: ServerResponse) => {
@@ -269,21 +279,47 @@ export async function startServer({
       : me.role !== 'reporter' || !!me.support || !['chat', 'log', 'reports'].includes(t)
   }
   /** 사람이 적은 이름들. 이름을 보내지 않기로 한 원격 지원에서 글 속의 이름을 지울 때 쓴다 */
-  const names = () => [
+  const names = () => {
+    // 지원하는 사이에 나간 사람의 이름도 남겨 둔다
+    for (const s of access.sessions()) support?.people.add(s.name)
+    return [...written(), ...(support?.people ?? [])].filter((n) => !PROGRAMS.includes(n))
+  }
+  const written = () => [
     ...settings.strips().flatMap((s) => [s.name, s.place, s.memo]),
     ...[...(client?.values ?? [])].flatMap(([a, v]) =>
       a.endsWith('/config/name') ? [String(v)] : [],
     ),
-    ...access.sessions().map((s) => s.name),
     ...Object.values(prep().items).map((c) => c.who),
   ]
-  const forPeer = <T>(me: Me | undefined, v: T): T =>
-    me?.support && !support?.names ? mask(v, names()) : v
+  /** 지금까지 믹서를 바꾼 사람들. 접속이 끝난 사람도 이력의 글에 이름이 남아 있다 */
+  const everyone = () =>
+    db.sql
+      .prepare('SELECT DISTINCT who FROM change_log')
+      .all()
+      .map((r) => String(r.who).replace(/^이음길 · /, ''))
+  /** 신고자 화면에 쓰지 않는 메모와 이름은 그 기기에 보내지 않는다 */
+  const forReporter = (s: Shared): Shared => ({
+    ...s,
+    strips: s.strips.map((x) => ({ ...x, place: '', memo: '' })),
+    ai: { ...s.ai, note: '' },
+    checks: {},
+    notes: { note: '', next: '' },
+    lastNext: null,
+  })
+  const forPeer = <T>(me: Me | undefined, v: T): T => {
+    if (me?.support) return support?.names ? v : mask(v, names())
+    const m = v as ServerMessage | undefined
+    return me?.role === 'reporter' && m?.t === 'shared'
+      ? ({ ...m, shared: forReporter(m.shared) } as T)
+      : v
+  }
   const broadcast = (msg: ServerMessage, to: (p: Peer) => boolean = () => true) => {
     const text = JSON.stringify(msg)
     for (const p of peers)
-      if (p.me && maySee(p.me, msg.t) && to(p) && p.ws.readyState === p.ws.OPEN)
-        p.ws.send(p.me.support ? JSON.stringify(forPeer(p.me, msg)) : text)
+      if (p.me && maySee(p.me, msg.t) && to(p) && p.ws.readyState === p.ws.OPEN) {
+        const own = forPeer(p.me, msg)
+        p.ws.send(own === msg ? text : JSON.stringify(own))
+      }
   }
 
   const updateState = (): ServerMessage => ({ t: 'update', update: updater?.state() ?? null })
@@ -294,12 +330,15 @@ export async function startServer({
   let remoteError: string | undefined
   let reports: Report[] = []
   let lastReport = 0
+  /** 기기 이름마다 마지막으로 알린 때 */
+  const reportedAt = new Map<string, number>()
   const remoteState = (): RemoteState => ({
     on: !!remote,
     urls: remote ? lanAddresses().map((ip) => `http://${ip}:${remote!.port}`) : [],
     pins: access.roles(),
     devices: access.sessions().map((s) => ({
       ...s,
+      seen: s.seen ?? s.at,
       online: [...peers].some((p) => p.session === s),
     })),
     error: remoteError,
@@ -384,6 +423,8 @@ export async function startServer({
     key: ReturnType<typeof supportKey>
     /** 채널 이름과 사람 이름도 보내는지 */
     names: boolean
+    /** 이름을 보내지 않을 때 글에서 지울 사람들 */
+    people: Set<string>
     until: number
     timer: NodeJS.Timeout
     tunnel?: Tunnel
@@ -418,6 +459,7 @@ export async function startServer({
       wss: wssSupport,
       key: supportKey(),
       names,
+      people: new Set(everyone()),
       failed: 0,
       until: Date.now() + SUPPORT_MS,
       timer: setTimeout(() => stopSupport('시간이 다 됨'), SUPPORT_MS),
@@ -675,6 +717,7 @@ export async function startServer({
     const { items, ...notes } = prep()
     return {
       service: engine.service,
+      ending: service.ending(),
       support: !!support?.tunnel,
       viewOnly: engine.viewOnly,
       demo: demo?.scene ?? null,
@@ -694,6 +737,10 @@ export async function startServer({
   /** 암호화되지 않은 Wi-Fi 로 키나 PIN 이 오가지 않게 한다 */
   const pcOnly = (who: Me) => {
     if (!who.local) throw new Error('방송실 PC에서만 할 수 있습니다.')
+  }
+  /** 데모의 PIN 과 접속은 끝내면 사라져, 바꾼 줄 알고 넘어가게 된다 */
+  const notDemo = () => {
+    if (demo) throw new Error('데모를 끝낸 뒤에 바꿔 주세요.')
   }
   async function checkNow(): Promise<Precheck> {
     if (client?.status.phase !== 'ready') throw new Error('믹서와 연결된 뒤에 점검할 수 있습니다.')
@@ -878,6 +925,10 @@ export async function startServer({
       if (on !== true) adminOnly(who)
       service.set(on === true)
     },
+    extendService() {
+      service.extend()
+      broadcast({ t: 'shared', shared: shared() })
+    },
     setViewOnly(who, on) {
       adminOnly(who)
       engine.viewOnly = on === true
@@ -944,6 +995,8 @@ export async function startServer({
       const old = handover()
       if (ai !== true || !old) {
         const from = new Date(now).setHours(0, 0, 0, 0)
+        if (!engine.between(from, now).length)
+          throw new Error(`오늘 바꾼 것이 없습니다.${old ? ' 지난 요약을 그대로 두었습니다.' : ''}`)
         return saveHandover({ from, at: now, text: facts(from, now) })
       }
       const text = await assistant.rewrite((hide) => facts(old.from, old.at, hide))
@@ -1024,14 +1077,20 @@ export async function startServer({
         }
       const text = quick ? quickText(quick) : String(raw).trim().slice(0, 200)
       if (!text) throw new Error('어떤 점이 불편한지 적어 주세요.')
-      const report = {
-        id: ++lastReport,
-        at: Date.now(),
-        who: who.name,
-        text,
-        ...(quick && { quick }),
+      const at = Date.now()
+      const again = reports.find((r) => r.who === who.name && r.text === text)
+      if (!who.local && at - (reportedAt.get(who.name) ?? 0) < REPORT_MS) {
+        if (again) return
+        throw new Error('조금 전에 알렸습니다. 5초 뒤에 다시 보내 주세요.')
       }
-      reports = [...reports, report].slice(-MAX_REPORTS)
+      reportedAt.set(who.name, at)
+      // 답답해서 여러 번 눌러도 방송실에는 한 줄로 보인다
+      reports = again
+        ? reports.map((r) => (r === again ? { ...r, at } : r))
+        : [
+            ...reports,
+            { id: ++lastReport, at, who: who.name, text, ...(quick && { quick }) },
+          ].slice(-MAX_REPORTS)
       broadcast({ t: 'reports', reports })
     },
     closeReport(_who, id) {
@@ -1040,15 +1099,19 @@ export async function startServer({
     },
     setRemote(who, on) {
       pcOnly(who)
+      notDemo()
       return setRemote(on === true) as unknown as void
     },
     async savePin(who, role, pin) {
       pcOnly(who)
+      notDemo()
       await access.savePin(role, pin)
       dropStale()
     },
+    tellRemote,
     kick(who, id) {
       adminOnly(who)
+      notDemo()
       access.kick(Number(id))
       dropStale()
     },
@@ -1138,7 +1201,10 @@ export async function startServer({
     peers.add(peer)
     ws.on('close', () => {
       peers.delete(peer)
-      if (peer.session) tellRemote()
+      if (peer.session) {
+        peer.session.seen = Date.now()
+        tellRemote()
+      }
       if (peer.outside) tellSupport()
     })
     ws.on('error', () => {})
@@ -1152,6 +1218,7 @@ export async function startServer({
       if (typeof msg?.id !== 'number') return
       try {
         const value = await run(peer, msg)
+        tellChat() // 답보다 먼저 보내야 답을 받았을 때 대화가 바뀌어 있다
         send(ws, { t: 'reply', id: msg.id, value: forPeer(peer.me, value) })
         const who = peer.me?.name
         // 인자에는 키나 PIN 이 있을 수 있어 적지 않는다
@@ -1159,6 +1226,7 @@ export async function startServer({
         const r = value as ChangeResult | undefined
         if (r?.ok === false) log.add('refused', { name: msg.name, who, text: r.text })
       } catch (e) {
+        tellChat()
         const name = String(msg.name).slice(0, 40)
         log.add('error', { name, who: peer.me?.name, error: scrub((e as Error).message) })
         send(ws, { t: 'reply', id: msg.id, error: (e as Error).message })
@@ -1177,6 +1245,7 @@ export async function startServer({
     for (const p of peers) send(p.ws, { t: 'beat', n: beat })
   }, BEAT_MS)
   const flush = setInterval(() => {
+    tellChat()
     if (!newStatus && !Object.keys(newValues).length) return
     broadcast({ t: 'delta', status: newStatus, values: newValues })
     newStatus = undefined
@@ -1227,10 +1296,12 @@ export async function startServer({
   }, ALERT_MS)
   service.tick()
   let day = today()
+  let ending = service.ending()
   const slotTimer = setInterval(() => {
     service.tick()
-    if (day === today()) return
+    if (day === today() && ending === service.ending()) return
     day = today()
+    ending = service.ending()
     broadcast({ t: 'shared', shared: shared() })
   }, SLOT_MS)
   const watch = setInterval(() => {

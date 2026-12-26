@@ -13,6 +13,7 @@ const PORT = 8932
 const BACKUP_AFTER_MS = 60_000
 const HOUR_MS = 3_600_000
 const POWER_MS = 10_000
+const RELOAD_MS = 60_000
 
 app.setAppUserModelId('com.dubitnarae.sorijigi')
 // 두 번 켜면 두 프로그램이 같은 믹서를 다루게 되므로 하나만 허용한다
@@ -85,7 +86,14 @@ else {
         autoHideMenuBar: true,
         webPreferences: { sandbox: true },
       })
-      win.webContents.on('render-process-gone', (_e, d) => log.add('window-gone', { ...d }))
+      let reloaded = -Infinity
+      win.webContents.on('render-process-gone', (_e, d) => {
+        log.add('window-gone', { ...d })
+        // 봉사자가 빈 창을 보지 않게 다시 연다. 열자마자 또 죽으면 되풀이하지 않는다
+        if (d.reason === 'clean-exit' || performance.now() - reloaded < RELOAD_MS) return
+        reloaded = performance.now()
+        win?.webContents.reload()
+      })
       win.on('unresponsive', () => log.add('window-stuck'))
       const page = dev ?? server.url
       const guide = new URL('/guide.html', page).href

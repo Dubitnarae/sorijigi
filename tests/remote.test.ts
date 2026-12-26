@@ -210,6 +210,54 @@ test('신고자는 보기와 신고만 할 수 있다', async () => {
   for (const t of ['chat', 'log', 'reports', 'remote']) expect(r.seen.kinds.has(t), t).toBe(false)
 })
 
+test('같은 사람이 여러 번 알려도 한 줄이고, 다른 신고는 5초에 한 번만 받는다', async () => {
+  const r = await tablet('안내석', REPORTER)
+  for (let n = 0; n < 5; n++) expect((await r.call('report', '안 들려요')).error).toBeUndefined()
+  expect((await r.call('report', '너무 커요')).error).toContain('5초')
+  const other = await tablet('뒷자리', REPORTER)
+  expect((await other.call('report', '안 들려요')).error).toBeUndefined()
+  await vi.waitFor(() => expect(pc.seen.reports).toHaveLength(2))
+  const [{ id, at }] = pc.seen.reports
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 5000 })
+  await r.call('report', '안 들려요')
+  await vi.waitFor(() => expect(pc.seen.reports[0].at).toBeGreaterThan(at))
+  expect(pc.seen.reports.map((x) => x.id)).toEqual([id, id + 1])
+  await r.call('report', '너무 커요')
+})
+
+test('신고자에게는 메모·체크·남긴 말을 보내지 않는다', async () => {
+  const SECRET = '김집사 전화'
+  const strip = { id: 'ch/04', name: '보컬', kind: '보컬', grp: '', protected: false }
+  await pc.call('saveStrip', { ...strip, place: SECRET, memo: SECRET })
+  await pc.call('saveAi', { ...pc.seen.shared!.ai, note: SECRET })
+  await pc.call('saveNote', 'next', SECRET)
+  await pc.call('check', 'wl-battery', true)
+  const r = await tablet('안내석', REPORTER)
+  await vi.waitFor(() => expect(r.seen.shared).toBeDefined())
+  const clean = () => {
+    expect(JSON.stringify(r.seen.shared)).not.toContain(SECRET)
+    expect(r.seen.shared).toMatchObject({ checks: {}, strips: [{ id: 'ch/04', name: '보컬' }] })
+  }
+  clean()
+  await pc.call('setViewOnly', true)
+  await vi.waitFor(() => expect(r.seen.shared!.viewOnly).toBe(true))
+  clean()
+  expect(JSON.stringify(pc.seen.shared)).toContain(SECRET)
+})
+
+test('접속 목록에 마지막으로 이어진 때가 남고, 달라고 하면 주소를 다시 보낸다', async () => {
+  const a = await tablet('앞 태블릿', HELPER)
+  await vi.waitFor(() => expect(pc.seen.remote!.devices).toHaveLength(1))
+  const { at } = pc.seen.remote!.devices[0]
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 3600_000 })
+  a.ws.close()
+  await vi.waitFor(() => expect(pc.seen.remote!.devices[0].online).toBe(false))
+  expect(pc.seen.remote!.devices[0].seen - at).toBeGreaterThanOrEqual(3600_000)
+  pc.seen.remote = undefined
+  await pc.call('tellRemote')
+  expect(pc.seen.remote).toBeDefined()
+})
+
 test('어느 기기에서 체크해도 한곳에 모이고, 껐다 켜도 남고, 다음 날에는 비어 있다', async () => {
   const a = await tablet('앞 태블릿', HELPER)
   expect((await a.call('check', 'wl-battery', true)).error).toBeUndefined()

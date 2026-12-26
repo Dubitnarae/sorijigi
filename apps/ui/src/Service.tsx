@@ -24,6 +24,21 @@ export function ServiceButton() {
   )
 }
 
+/** 예배가 길어질 때. 시간표를 고칠 수 없는 봉사자도 늦출 수 있다 */
+export function Ending() {
+  const show = useStore((s) => s.shared.ending && s.online)
+  const role = useStore((s) => s.me?.role)
+  if (!show || !role || role === 'reporter') return null
+  return (
+    <div className="alerts" role="status">
+      <span>곧 예배 모드가 저절로 꺼집니다. 예배가 길어지면 늦추세요</span>
+      <button className="primary" onClick={() => tryCall(api.extendService())}>
+        15분 더
+      </button>
+    </div>
+  )
+}
+
 export function Schedule() {
   const saved = useStore((s) => s.shared.slots)
   const [draft, setDraft] = useState<Slot[] | null>(null)
@@ -107,6 +122,14 @@ export function HandoverCard() {
     void tryCall(api.handover()).then((h) => setNote(h ?? null))
   }, [service])
   const make = async (withAi: boolean) => {
+    if (
+      !withAi &&
+      note &&
+      !(await ask(
+        '오늘 바꾼 것이 있으면 지난 요약을 지우고 새로 만듭니다. 바꾼 기록은 기록 탭에, 「다음 사람에게」 적은 글은 점검 탭에 그대로 있습니다.',
+      ))
+    )
+      return
     setBusy(true)
     const h = await tryCall(api.makeHandover(withAi))
     if (h) setNote(h)

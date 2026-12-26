@@ -181,6 +181,11 @@ test('이름은 고른 때에만 나간다', async () => {
   const day = new Date().toLocaleDateString('sv')
   const last = { day: '2026-12-20', next: '한봉사자가 열쇠를 가짐' }
   db.setSetting('checks', JSON.stringify({ day, items, ...notes, last }))
+  // 접속이 끝난 사람도 바꾼 이력에는 남아 있고, 대화의 글에도 나올 수 있다
+  db.sql
+    .prepare('INSERT INTO change_log (at, who, source, reason, items) VALUES (?, ?, ?, ?, ?)')
+    .run(1, '이음길 · 조봉사자', 'manual', '', '[]')
+  await pc.call('report', '방송실 PC로 조봉사자에게 알려 주세요')
   const hidden = await begin()
   const dev = await open(hidden.url)
   await dev.call('resume', hidden.key)
@@ -194,7 +199,8 @@ test('이름은 고른 때에만 나간다', async () => {
   for (const text of [dev.seen.raw, JSON.stringify(report.body), JSON.stringify(found.body)])
     expect(text).not.toContain(NAME)
   expect(dev.seen.raw).toContain('power-amp')
-  for (const name of ['박봉사자', '최봉사자', '정봉사자', '한봉사자'])
+  expect(dev.seen.raw).toContain('방송실 PC로 ○○에게')
+  for (const name of ['조봉사자', '박봉사자', '최봉사자', '정봉사자', '한봉사자'])
     expect(dev.seen.raw).not.toContain(name)
   await pc.call('stopSupport')
   const shown = await begin(true)

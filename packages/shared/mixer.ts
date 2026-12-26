@@ -64,7 +64,16 @@ export type RemoteState = {
   urls: string[]
   /** PIN 을 정해 둔 역할 */
   pins: Role[]
-  devices: { id: number; name: string; role: Role; ip: string; at: number; online: boolean }[]
+  devices: {
+    id: number
+    name: string
+    role: Role
+    ip: string
+    at: number
+    /** 마지막으로 이어지거나 끊긴 때 */
+    seen: number
+    online: boolean
+  }[]
   error?: string
 }
 /** found: 받을지 묻는 중, ready: 프로그램을 끄면 설치 */
@@ -221,6 +230,8 @@ export type Api = {
   presetDiff: (id: number) => DiffItem[]
   loadPreset: (id: number, seen?: DiffItem[]) => ChangeResult
   setService: (on: boolean) => void
+  /** 곧 꺼질 예배 모드를 15분 늦춘다 */
+  extendService: () => void
   setViewOnly: (on: boolean) => void
   /** 가상 믹서로 바꾸거나 실제로 돌아온다. 곧 서버가 다시 열린다 */
   setDemo: (on: boolean) => void
@@ -269,6 +280,8 @@ export type Api = {
   setRemote: (on: boolean) => void
   /** 빈 글이면 그 역할의 접속을 막는다 */
   savePin: (role: Role, pin: string) => void
+  /** 이 PC 의 주소가 바뀌었을 수 있으니 접속 주소를 다시 보내 달라고 한다 */
+  tellRemote: () => void
   kick: (deviceId: number) => void
   /** 인터넷으로 개발자에게 화면을 보여 준다. 링크는 support 메시지로 온다 */
   startSupport: (problem: string, names: boolean) => void
@@ -344,6 +357,8 @@ export type Chat = { items: ChatItem[]; busy: boolean; spent: number }
 export type Shared = {
   /** 예배 모드 */
   service: boolean
+  /** 예배 모드가 곧(5분 안에) 저절로 꺼진다 */
+  ending: boolean
   /** 보기만: 누구도 이 프로그램으로 믹서를 바꿀 수 없다 */
   viewOnly: boolean
   /** 원격 지원 중: 개발자가 인터넷으로 볼 수 있다 */

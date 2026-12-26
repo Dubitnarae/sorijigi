@@ -83,6 +83,13 @@ test('데모에서 한 일은 실제 믹서와 실제 이력에 남지 않고, A
   const demo = await setDemo(before, true)
   expect(demo.seen.shared.demo).toBe('normal')
   expect((await demo.call('connect', '127.0.0.1')).error).toContain('데모')
+  // 데모를 끝내면 사라지는 것을 바꾼 줄 알면 안 된다
+  for (const t of [
+    ['savePin', 'admin', '135790'],
+    ['setRemote', true],
+    ['kick', 1],
+  ] as [string, ...unknown[]][])
+    expect((await demo.call(...t)).error, t[0]).toContain('데모를 끝낸 뒤')
   expect((await demo.call('change', [{ address: VOCAL, value: 3 }])).value.ok).toBe(true)
   expect((await demo.call('history')).value).toHaveLength(1)
   await demo.call('saveStrip', {

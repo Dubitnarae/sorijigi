@@ -26,12 +26,18 @@ let server: Awaited<ReturnType<typeof startServer>>
 
 async function join(url: string, pin?: string) {
   const ws = new WebSocket(url.replace('http', 'ws'), { origin: url })
-  const seen = { chat: {} as Chat, shared: {} as Shared, reports: [] as Report[], ready: false }
+  const seen = {
+    chats: 0,
+    chat: {} as Chat,
+    shared: {} as Shared,
+    reports: [] as Report[],
+    ready: false,
+  }
   const waiting = new Map<number, (m: { value?: unknown; error?: string }) => void>()
   let id = 0
   ws.on('message', (raw) => {
     const m: ServerMessage = JSON.parse(String(raw))
-    if (m.t === 'chat') seen.chat = m.chat
+    if (m.t === 'chat') Object.assign(seen, { chat: m.chat, chats: seen.chats + 1 })
     if (m.t === 'shared') seen.shared = m.shared
     if (m.t === 'reports') seen.reports = m.reports
     if ((m.t === 'state' || m.t === 'delta') && m.status) seen.ready = m.status.phase === 'ready'
@@ -117,6 +123,13 @@ test('인터넷과 AI 없이: 누르면 카드가 뜨고, 승인해야 바뀌고
   expect((await pc.call('change', [{ address: VOCAL, value: 3 }])).value.ok).toBe(true)
   // 글로 묻는 AI 만 안 된다
   expect((await pc.call('ask', '안녕', false)).error).toContain('모델')
+})
+
+test('대화가 한꺼번에 여러 번 바뀌어도 화면에는 한 번만, 답보다 먼저 보낸다', async () => {
+  await new Promise((r) => setTimeout(r, 100))
+  const before = pc.seen.chats
+  expect((await press('buried')).role).not.toBe('user')
+  expect(pc.seen.chats).toBe(before + 1)
 })
 
 test('보컬이 묻혀요: 꺼져 있으면 마이크 전원보다 꺼진 이유를 먼저 알린다', async () => {
@@ -501,6 +514,59 @@ test('시간표: 시작과 끝에만 바꾸고, 중간에 끈 것은 존중한�
   expect(engine.service).toBe(true)
 })
 
+test('예배 모드: 끝나기 5분 전에 알려 15분씩 늦출 수 있고, 켜고 잊은 것은 6시간 뒤 끈다', () => {
+  const slots = [
+    { day: 0, start: '09:00', end: '10:30', name: '1부' },
+    { day: 0, start: '11:00', end: '12:30', name: '2부' },
+  ]
+  const at = (time: string) => new Date(`2026-12-20T${time}:00`)
+  const calls: [boolean, number][] = []
+  const engine = { service: false, takeSnapshot: vi.fn() } as unknown as ChangeEngine
+  const onChange = (on: boolean, since: number) => void calls.push([on, since])
+  const mode = new ServiceMode({ db, engine, slots: () => slots, onChange })
+  expect(() => mode.extend(at('08:00'))).toThrow('꺼져')
+  mode.tick(at('09:00'))
+  expect(mode.ending(at('10:24'))).toBe(false)
+  expect(mode.ending(at('10:25'))).toBe(true)
+  mode.extend(at('10:26'))
+  expect(mode.ending(at('10:27'))).toBe(false)
+  mode.tick(at('10:31'))
+  expect(engine.service).toBe(true)
+  // 늦춘 뒤에도 또 늦출 수 있고, 다음 예배가 시작되면 새로 시작한다
+  expect(mode.ending(at('10:41'))).toBe(true)
+  mode.extend(at('10:41'))
+  mode.tick(at('10:59'))
+  expect(engine.service).toBe(true)
+  mode.tick(at('11:00'))
+  expect(calls.at(-1)).toEqual([true, at('11:00').getTime()])
+  mode.tick(at('12:30'))
+  expect(engine.service).toBe(false)
+  expect(mode.ending(at('12:30'))).toBe(false)
+
+  mode.set(true, at('13:00').getTime())
+  mode.tick(at('18:59'))
+  expect(engine.service).toBe(true)
+  expect(mode.ending(at('18:59'))).toBe(true)
+  mode.tick(at('19:00'))
+  expect(engine.service).toBe(false)
+
+  // 예배 조금 전에 손으로 켠 것은 이어서 보고, 아침부터 켜져 있던 것은 끝내고 새로 시작한다
+  for (const [from, starts] of [
+    ['08:30', 1],
+    ['05:30', 2],
+  ] as const) {
+    calls.length = 0
+    mode.set(true, at(from).getTime())
+    mode.tick(at('09:00'))
+    expect(
+      calls.filter(([on]) => on),
+      from,
+    ).toHaveLength(starts)
+    mode.set(false)
+    mode.tick(at('10:30'))
+  }
+})
+
 test('저장하지 못해도 예배 모드는 켜지고, 저장은 다음에 다시 한다', () => {
   const slots = [{ day: 0, start: '09:00', end: '10:30', name: '1부' }]
   const at = (time: string) => new Date(`2026-12-20T${time}:00`)
@@ -600,6 +666,9 @@ test('프리셋: 범위만 담고, 차이를 보여 준 뒤 되돌린다. 예배
 })
 
 test('예배가 끝나면 남은 변화만 모아 요약을 남긴다', async () => {
+  expect((await pc.call('handover')).value).toBeNull()
+  // 바꾼 것이 없으면 빈 요약으로 지난 것을 덮지 않는다
+  expect((await pc.call('makeHandover', false)).error).toContain('바꾼 것이 없습니다')
   expect((await pc.call('handover')).value).toBeNull()
   await pc.call('change', [{ address: '/ch/01/mix/fader', value: 1 }])
   await new Promise((r) => setTimeout(r, 5))

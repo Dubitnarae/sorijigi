@@ -10,7 +10,15 @@ const TRIES = 5
 const LOCK_MS = 60_000
 const MIN_DIGITS: Record<Role, number> = { admin: 6, volunteer: 4, reporter: 4 }
 
-export type Session = { id: number; name: string; role: Role; ip: string; at: number }
+export type Session = {
+  id: number
+  name: string
+  role: Role
+  ip: string
+  at: number
+  /** 마지막으로 이어지거나 끊긴 때 */
+  seen?: number
+}
 type Pins = { salt: string; hash: Partial<Record<Role, string>> }
 
 const hashPin = async (pin: string, salt: string) =>
@@ -113,6 +121,12 @@ export function createAccess(db: Db) {
       const s = sessions.get(keyOf(token))
       if (!s || !alive(s)) return
       s.ip = ip // 공유기가 주소를 바꿔 주기도 한다
+      s.seen = Date.now()
+      try {
+        store()
+      } catch {
+        // 디스크가 가득 차도 쓰던 기기는 들어올 수 있어야 한다
+      }
       return s
     },
     kick: (id: number) => drop((s) => s.id === id),
