@@ -65,6 +65,7 @@ const NO_AI: AiSettings = {
   note: '',
 }
 const NOTE_MAX = 1000
+const HISTORY_MS = 6 * 3600_000
 // 답하지 못한 모델은 1분 쉬고, 이어서 실패하면 2, 4, 8… 분으로 늘린다(하루 한도에 걸린 경우)
 const REST_MS = 60_000
 const REST_MAX_MS = 3600_000
@@ -492,7 +493,9 @@ export class Assistant {
     const clean = (text: string) => names.reduce((t, n) => t.replaceAll(n, ''), text)
     const talk = this.#items.filter((i) => i.role !== 'note')
     const asked = talk.flatMap((i, n) => (i.role === 'user' ? [n] : []))
-    const recent = talk.slice(asked.at(-HISTORY_TURNS) ?? asked[0])
+    // 지난주 대화를 오늘 일로 알고 답하지 않게 한다. 지금 질문은 늘 보낸다
+    const today = asked.filter((n) => talk[n].at > Date.now() - HISTORY_MS)
+    const recent = talk.slice(today.at(-HISTORY_TURNS) ?? today[0] ?? asked.at(-1))
     return recent.map((i, n) => {
       // 빠른 버튼으로 보낸 질문은 프로그램이 이름을 넣어 쓴 글이다
       const typed = i.role === 'user' && !recent[n + 1]?.rule

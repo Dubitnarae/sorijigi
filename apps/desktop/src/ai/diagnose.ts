@@ -14,7 +14,7 @@ import {
   type Symptom,
   type Value,
 } from '../../../../packages/shared/mixer.ts'
-import { GUARDED, kindOf, QUIET_DB } from '../engine/rules.ts'
+import { GUARDED, GUARDED_GROUP, kindOf, QUIET_DB } from '../engine/rules.ts'
 import symptoms from './symptoms.json' with { type: 'json' }
 import { dcasOf, makeOption, naming, usedStrips, type Context, type Draft } from './tools.ts'
 
@@ -69,18 +69,21 @@ export async function diagnose(
       .filter((s) => kinds.includes(s.kind) && active(s.id))
       .toSorted((a, b) => loudness(b.id) - loudness(a.id))
 
+  /** 빠른 버튼에는 AI 가 없다 */
+  const plain = (why: string) =>
+    why.includes(GUARDED_GROUP)
+      ? '보호된 채널이 묶여 있어 카드로 만들지 않습니다. 사람이 직접 눌러야 합니다.'
+      : why.includes(GUARDED)
+        ? '보호된 채널입니다. 관리자가 믹서 탭이나 믹서 본체에서 직접 조절해야 합니다.'
+        : why
+
   /** 안전 규칙을 통과한 카드만 남기고, 하나도 없으면 그 이유를 적는다 */
   async function answer(text: string, drafts: Draft[]): Promise<Diagnosis> {
     const options: ProposalOption[] = []
     const refused = new Set<string>()
     for (const d of drafts) {
       const r = await makeOption(c, d)
-      if ('refused' in r)
-        refused.add(
-          r.refused.includes(GUARDED)
-            ? '보호된 채널입니다. 관리자가 믹서 탭이나 믹서 본체에서 직접 조절해야 합니다.'
-            : r.refused,
-        )
+      if ('refused' in r) refused.add(plain(r.refused))
       else if (options.length < OPTIONS) options.push(r)
     }
     return options.length
@@ -218,14 +221,27 @@ export async function diagnose(
         if (w.startsWith('뮤트 그룹')) return { address: `/config/mute/${n}`, value: false }
         return { address: `/${ch}/mix/on`, value: true }
       })
-      return answer(`${name(ch)}: 소리가 꺼져 있습니다(${why.join(', ')}).\n${check}`.trim(), [
-        {
-          title: `${name(ch)} 소리 켜기`,
-          reason: `${why.join(', ')} 때문에 들리지 않습니다.`,
-          effect: '뮤트를 풀면 같이 묶인 채널도 함께 소리가 납니다.',
-          items: items.slice(0, ITEMS),
-        },
-      ])
+      const r = await answer(
+        `${name(ch)}: 소리가 꺼져 있습니다(${why.join(', ')}).\n${check}`.trim(),
+        [
+          {
+            title: `${name(ch)} 소리 켜기`,
+            reason: `${why.join(', ')} 때문에 들리지 않습니다.`,
+            effect: '뮤트를 풀면 같이 묶인 채널도 함께 소리가 납니다.',
+            items: items.slice(0, ITEMS),
+          },
+        ],
+      )
+      if (r.options) return r
+      // 카드로 못 만들면 어디를 눌러 켜는지 알려 준다
+      const where = why.map((w) =>
+        w.startsWith('뮤트 그룹')
+          ? `${w} 버튼을 눌러 풉니다`
+          : w.startsWith('DCA')
+            ? `DCA(묶음)에서 ${w.replace(' 뮤트', '')}의 뮤트를 눌러 풉니다`
+            : '그 채널의 뮤트를 눌러 풉니다',
+      )
+      return { text: `${r.text}\n켜는 곳(믹서 탭): ${where.join(' / ')}.` }
     }
     if (silent) return { text: check }
   }
@@ -371,6 +387,7 @@ export async function diagnose(
         effect: '이 마이크 소리가 조금 작아지고 삐 소리가 줄어듭니다.',
         items: [{ address: fader(mic), value: num(fader(mic)) - by('fader', 3) }],
       })
+    let full = false
     if (mic && heard) {
       const eq = `/${mic}/eq`
       const bands = [3, 2, 4, 1]
@@ -378,6 +395,7 @@ export async function diagnose(
         values[`${eq}/${b}/type`] === 'PEQ' && Math.abs(num(`${eq}/${b}/g`)) < 0.5
       const band = bands.find(free)
       const off = values[`${eq}/on`] === false
+      full = !band
       // 꺼진 EQ 를 켜면 남아 있던 다른 설정까지 들리므로, 모두 비어 있을 때만 켠다
       if (band && (!off || bands.every((b) => Math.abs(num(`${eq}/${b}/g`)) < 0.5)))
         drafts.push({
@@ -405,6 +423,8 @@ export async function diagnose(
         heard
           ? `${heard.hz} Hz 근처에서 삐 소리(하울링)가 의심됩니다.`
           : '지금은 삐 소리가 잡히지 않습니다. 또 나면 바로 다시 눌러 주세요.',
+        full &&
+          `${name(mic!)}: 음색(EQ) 칸이 모두 쓰이는 중이라 그 음만 줄이는 카드는 만들지 않았습니다.`,
         idle.length > 0 &&
           `켜져 있지만 소리가 없는 마이크: ${idle.map((s) => name(s.id)).join(', ')}. 안 쓰는 것이면 먼저 꺼 주세요.`,
         place === '무대' && !stage && NO_MONITOR,

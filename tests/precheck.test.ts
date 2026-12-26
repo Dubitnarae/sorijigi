@@ -53,6 +53,17 @@ test('메인, 뮤트 그룹, DCA 가 꺼진 것을 묶인 채널과 함께 알�
   expect(found[2]).toMatch(/DCA 7 설교: 뮤트.*채널 1 설교.*눌러/)
 })
 
+test('마이크 전원(팬텀)이 기준과 다르면 알리고, 옛 기준에 없으면 견주지 않는다', () => {
+  const base = baseIn(values({ '/headamp/000/phantom': true, '/headamp/001/phantom': false }))
+  const now = values({ '/headamp/000/phantom': false, '/headamp/001/phantom': true })
+  expect(texts(now, [], base)).toEqual([
+    expect.stringMatching(/^! 채널 1 설교 .*팬텀.*켜져 있었는데 꺼졌습니다/),
+    expect.stringMatching(/^! 채널 2 사회 .*팬텀.*꺼져 있었는데 켜졌습니다/),
+  ])
+  const old = Object.fromEntries(Object.entries(base).filter(([a]) => !a.endsWith('phantom')))
+  expect(texts(now, [], old)).toEqual([])
+})
+
 test('방송과 모니터 버스만 보고, 다른 버스와 테라스 매트릭스는 보지 않는다', () => {
   const off = { '/bus/11/mix/on': false, '/bus/01/mix/fader': -90, '/mtx/03/mix/on': false }
   const strips = [

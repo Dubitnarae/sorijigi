@@ -22,7 +22,7 @@ const gainsOf = (values: Values, ch: number) => {
   const h = headampOf(values, ch)
   return [`/ch/${two(ch)}/preamp/trim`, ...(h === undefined ? [] : [`${headamp(h)}/gain`])]
 }
-const BASE = ['gain', 'fader', 'group', 'main', 'on', 'muteGroup', 'send']
+const BASE = ['gain', 'fader', 'group', 'main', 'on', 'muteGroup', 'send', 'phantom']
 /** 나중에 비교할 값만 고른다 */
 export const baseIn = (values: Values): Values =>
   Object.fromEntries(Object.entries(values).filter(([a]) => BASE.includes(kindOf(a) ?? '')))
@@ -167,6 +167,18 @@ export function precheck(real: Values, strips: StripInfo[], base?: Values): Find
       if (list.length) bad.push(`${name}(${kind}): 보내는 양이 기준과 다릅니다. ${some(list)}`)
     }
   }
+  // 옛 기준에는 마이크 전원이 없다
+  const powered = new Set(
+    channels.flatMap((s) => {
+      const h = headampOf(values, Number(s.id.slice(3)))
+      return h === undefined ? [] : [`${headamp(h)}/phantom`]
+    }),
+  )
+  for (const a of powered)
+    if (typeof base?.[a] === 'boolean' && base[a] !== values[a])
+      bad.push(
+        `${label(values, a)}: 기준에서는 ${base[a] ? '켜져 있었는데 꺼졌습니다' : '꺼져 있었는데 켜졌습니다'}. 바꾸면 큰 잡음이 날 수 있으니 그 채널을 뮤트하고 관리자가 바꾸세요.`,
+      )
   if (base) {
     const addresses = new Set(channels.flatMap((s) => gainsOf(values, Number(s.id.slice(3)))))
     for (const a of addresses) {

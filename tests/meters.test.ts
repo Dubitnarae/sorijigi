@@ -59,6 +59,29 @@ test('하울링: 버티는 봉우리만 알리고, 울렸다 작아지는 음은
   expect(run(() => -40)).toEqual([])
 })
 
+test('하울링: 드럼에 잠깐 묻혀도 잡고, 이어지는 음악 음에는 뜨지 않는다', () => {
+  /** 하울링 의심이 떠 있던 비율 */
+  const run = (at: (ms: number) => { level: number; around?: number }) => {
+    let now = 0
+    let rang = 0
+    const a = new Analysis(() => now)
+    for (; now < 20_000; now += 50) {
+      const { level, around = -50 } = at(now)
+      const bands = Array(100).fill(around)
+      bands[60] = Math.max(level, around)
+      a.add({ kind: 'rta', bands })
+      if (a.feedback().length) rang++
+    }
+    return rang / 400
+  }
+  // 드럼이 0.5초마다 주변까지 크게 만든다
+  expect(run((ms) => ({ level: -20, around: ms % 500 < 100 ? -18 : -50 }))).toBeGreaterThan(0.8)
+  // 건반: 1.2초마다 새로 치고 초당 8 dB 씩 작아진다
+  expect(run((ms) => ({ level: -15 - ((ms % 1200) / 1000) * 8 }))).toBe(0)
+  // 같은 음을 짧게 끊어 되풀이한다
+  expect(run((ms) => ({ level: ms % 500 < 300 ? -20 : -50 }))).toBe(0)
+})
+
 let sim: Sim
 let client: X32Client
 let a: Analysis

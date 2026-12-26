@@ -193,7 +193,14 @@ export async function startServer({
     client: () => client,
     limits: settings.limits,
     named: (values) => naming(values, settings.strips(), false),
-    isProtected: (address) => settings.isProtected(address, client?.values),
+    isProtected: (address, group) => settings.isProtected(address, client?.values, group),
+    sendsTo(bus) {
+      const s = settings.strips().find((x) => x.id === `bus/${bus}`)
+      if (s?.kind === '방송 송출') return '방송으로 나가는 소리가 바뀝니다.'
+      if (s?.kind !== '모니터') return
+      const who = [s.name, s.place].filter(Boolean).join(', ')
+      return `무대 모니터로 가는 소리가 바뀝니다${who && `(${who})`}. 그 모니터를 듣는 사람에게 알려 주세요.`
+    },
     isClipping: (address) => channelsOf(address).some((c) => analysis.clipping(`ch/${c}`)),
     isHot: () => [1, 2].some((n) => (analysis.summary(`main/${n}`)?.peak ?? -128) >= HOT_DB),
     isSilent(address) {
@@ -844,7 +851,8 @@ export async function startServer({
     },
     saveBase(who) {
       adminOnly(who)
-      const gains = baseIn(engine.current())
+      // 저장할 상태(current)에는 마이크 전원이 빠져 있어, 읽기만 하는 기준에는 믹서 값을 그대로 쓴다
+      const gains = baseIn({ ...engine.current(), ...Object.fromEntries(client?.values ?? []) })
       db.setSetting('gainBase', JSON.stringify({ at: Date.now(), gains }))
     },
     presets: () => settings.presets(),

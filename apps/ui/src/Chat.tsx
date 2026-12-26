@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { GUIDES, lessons, TROUBLES } from '../../../packages/shared/learn.ts'
+import { named, some, stripName } from '../../../packages/shared/labels.ts'
 import {
   isFree,
+  membersOf,
   type ChatItem,
   type Proposal,
   type ProposalOption,
@@ -62,6 +64,18 @@ function Lessons({ o }: { o: ProposalOption }) {
   )
 }
 
+/** DCA 나 뮤트 그룹이면 누가 함께 바뀌는지 */
+function Members({ address }: { address: string }) {
+  const [, dca, mute] = address.match(/^\/dca\/(\d)|^\/config\/mute\/(\d)/) ?? []
+  const who = useStore((s) => {
+    if (!dca && !mute) return ''
+    const values = named(s.values, s.shared.strips)
+    const list = membersOf(values, dca ? 'dca' : 'mute', Number(dca ?? mute))
+    return some(list.map((id) => stripName(values, id)))
+  })
+  return who && <small className="dim">함께 바뀜: {who}</small>
+}
+
 type OptionProps = {
   id: number
   n: number
@@ -93,7 +107,10 @@ function Option({ id, n, o, proposal, learn }: OptionProps) {
         {o.title}
       </h4>
       {o.items.map((i) => (
-        <Change key={i.address} address={i.address} from={i.from} to={i.to} />
+        <div key={i.address}>
+          <Change address={i.address} from={i.from} to={i.to} />
+          <Members address={i.address} />
+        </div>
       ))}
       <p>{o.reason}</p>
       <p className="dim">적용하면: {o.effect}</p>

@@ -1,6 +1,7 @@
 // 변경 엔진: 믹서에 쓰는 유일한 곳. 검사 → 이전 값 저장 → 실행(램프) → 다시 읽어 확인 → 기록
 import { label, some, stripName } from '../../../../packages/shared/labels.ts'
 import {
+  busPair,
   membersOf,
   UNDO,
   type ChangeItem,
@@ -44,7 +45,10 @@ type Deps = {
   limits: () => Limits
   /** 사람에게 보일 이름을 채널 맵대로 바꾼 값 */
   named: (values: Values) => Values
-  isProtected: (address: string) => boolean
+  /** group 이면 DCA·뮤트 그룹에 묶인 채널까지 본다 */
+  isProtected: (address: string, group: boolean) => boolean
+  /** 이 버스로 보내는 양을 바꿀 때 누구에게 들리는지 묻는 글 */
+  sendsTo?: (bus: string) => string | undefined
   isClipping: (address: string) => boolean
   /** 메인 출력이 이미 큰지, 이 채널에 들어오는 소리가 없는지(AI 제안에만 쓴다) */
   isHot: () => boolean
@@ -149,10 +153,12 @@ export class ChangeEngine {
           ...refuse(`${label(values, address)}: ${v.text}`),
           rule: `${address}: ${v.text}`,
         }
-      const who =
-        v && kindOf(address) === 'muteGroup'
-          ? membersOf(values, 'mute', Number(address.at(-1))).map((id) => stripName(values, id))
-          : []
+      const [, dca, mute] = address.match(/^\/dca\/(\d)\/on$|^\/config\/mute\/(\d)$/) ?? []
+      const who = v
+        ? membersOf(values, dca ? 'dca' : 'mute', Number(dca ?? mute)).map((id) =>
+            stripName(values, id),
+          )
+        : []
       if (v)
         question ||= `${label(values, address)}: ${v.text}${who.length ? ` 켜지는 것: ${some(who)}` : ''}`
     }
@@ -216,18 +222,30 @@ export class ChangeEngine {
       source: req.source,
       service: this.service,
       limits: this.#deps.limits(),
-      isProtected: this.#deps.isProtected(address),
+      isProtected: this.#deps.isProtected(address, req.source === 'proposal'),
+      sendsTo: this.#deps.sendsTo?.(address.match(/^\/ch\/\d\d\/mix\/(\d\d)\//)?.[1] ?? ''),
       clipping: this.#deps.isClipping(address),
       hot: req.source === 'proposal' && this.#deps.isHot(),
       silent: req.source === 'proposal' && this.#deps.isSilent(address),
     })
   }
 
+  /** 짝지은 버스는 한쪽을 바꾸면 다른 쪽도 따라가므로 30초 동안 바뀐 양을 함께 센다 */
+  #together(address: string) {
+    const id = address.match(/^\/(bus\/\d\d)\/mix\/fader$/)?.[1]
+    const pair = id && busPair(Object.fromEntries(this.#deps.client()?.values ?? []), id)
+    return pair && pair < id ? address.replace(id, pair) : address
+  }
   #lately(address: string) {
-    return (this.#recent.get(address) ?? []).filter((r) => Date.now() - r.at < TOTAL_WINDOW_MS)
+    return (this.#recent.get(this.#together(address)) ?? []).filter(
+      (r) => Date.now() - r.at < TOTAL_WINDOW_MS,
+    )
   }
   #remember(address: string, before: Value) {
-    this.#recent.set(address, [...this.#lately(address), { at: Date.now(), before }])
+    this.#recent.set(this.#together(address), [
+      ...this.#lately(address),
+      { at: Date.now(), before },
+    ])
   }
 
   #record(req: Request, items: Item[]): number {

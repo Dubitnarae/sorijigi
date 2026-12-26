@@ -17,16 +17,13 @@ import { startSim, type Sim } from '../tools/x32-sim/sim.ts'
 import { startFakeAi, type Say } from './fake-ai.ts'
 
 const VOCAL = '/ch/04/mix/fader'
-const card = (changes: unknown, more: object[] = []): Say => ({
+const card = (changes: unknown, more: object[] = [], title = '보컬 1번 올리기'): Say => ({
   text: '보컬이 반주보다 작습니다.',
   calls: [
     {
       name: 'propose_changes',
       input: {
-        options: [
-          { title: '보컬 1번 올리기', reason: '작아서', effect: '또렷해집니다', changes },
-          ...more,
-        ],
+        options: [{ title, reason: '작아서', effect: '또렷해집니다', changes }, ...more],
       },
     },
   ],
@@ -236,7 +233,7 @@ test('올려도 들리지 않는 제안은 돌려보내고, 들릴 만큼 올리
   expect(JSON.stringify(ai.requests.flatMap((r) => r.results))).toContain('거의 들리지 않습니다')
   sim.set(VOCAL, -28)
   await new Promise((r) => setTimeout(r, 100))
-  brain = () => card([{ address: VOCAL, value: '-32' }])
+  brain = () => card([{ address: VOCAL, value: '-32' }], [], '보컬 1번 내리기')
   expect((await ask()).proposal!.options[0].items[0].to).toBeCloseTo(-32, 0)
 })
 
@@ -255,6 +252,55 @@ test('거의 내려가 있던 페이더를 겨우 들릴까 말까 한 값으로
   // 원래 그 근처였으면 조금만 올려도 된다
   brain = () => card([{ address: '/ch/05/mix/fader', value: '-29' }])
   expect((await ask()).proposal!.options[0].items[0].to).toBeCloseTo(-29, 0)
+})
+
+test('적은 말과 반대로 움직이거나, 쓰는 음색 칸을 멀리 옮기는 제안은 돌려보낸다', async () => {
+  sim.set(VOCAL, -4)
+  sim.set('/ch/04/eq/2/g', -6)
+  sim.set('/ch/04/eq/2/f', 1000)
+  await new Promise((r) => setTimeout(r, 100))
+  const refused: string[] = []
+  const tries: [string, unknown][] = [
+    ['보컬 2 dB 내리기', [{ address: VOCAL, value: '-2' }]],
+    ['날카로운 소리 줄이기', [{ address: '/ch/04/eq/2/f', value: '3000' }]],
+    ['날카로운 소리 줄이기', [{ address: '/ch/04/eq/2/type', value: 'HShv' }]],
+    ['날카로운 소리 줄이기', [{ address: '/ch/04/eq/2/f', value: '1100' }]],
+  ]
+  brain = (turn, seen) => {
+    if (turn > 1) refused.push(seen.results[0])
+    const [title, changes] = tries[turn - 1]
+    const options = [{ title, reason: '이유', effect: '효과', changes }]
+    return { calls: [{ name: 'propose_changes', input: { options } }] }
+  }
+  await use()
+  const item = await ask()
+  expect(refused).toHaveLength(3)
+  expect(refused[0]).toMatch(/내리.*커집니다/)
+  expect(refused[1]).toContain('빈 칸')
+  expect(refused[2]).toContain('빈 칸')
+  expect(item.proposal!.options[0].items[0]).toMatchObject({ address: '/ch/04/eq/2/f' })
+})
+
+test('게이트·압축·메인 보내기를 참고로 알려 주고, 6시간 지난 대화는 보내지 않는다', async () => {
+  sim.set('/ch/01/gate/on', true)
+  sim.set('/ch/01/mix/st', false)
+  await new Promise((r) => setTimeout(r, 100))
+  brain = (turn) =>
+    turn === 1
+      ? { calls: [{ name: 'get_channels', input: { find: ['ch/01'] } }] }
+      : { text: '봤습니다.' }
+  await use()
+  await ask('설교 말끝이 잘려요')
+  expect(ai.requests[1].results[0]).toMatch(/게이트[^,]*켜짐/)
+  expect(JSON.stringify(ai.requests[0])).toContain('메인 보내기 꺼짐')
+
+  brain = () => ({ text: '네.' })
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 7 * 3600_000)
+  await ask('오늘 첫 질문')
+  vi.restoreAllMocks()
+  const sent = JSON.stringify(ai.requests.at(-1))
+  expect(sent).toContain('오늘 첫 질문')
+  expect(sent).not.toContain('말끝이')
 })
 
 test('짝지은 버스는 한쪽만 말해도 두 쪽을 같은 값으로 카드에 넣고 같이 되돌린다', async () => {

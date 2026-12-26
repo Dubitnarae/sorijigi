@@ -376,6 +376,46 @@ test('뮤트 그룹을 풀 때는 누구 소리가 켜지는지 채널 맵 이�
   })
 })
 
+test('보호한 채널이 묶인 DCA 와 뮤트 그룹도 카드로 만들지 않되, 사람은 끌 수 있다', async () => {
+  await strip('ch/01', { protected: true })
+  sim.set('/ch/01/grp/dca', 0b1000000)
+  await play('normal')
+  const loud = await press('loud', '', 'ch/01')
+  expect(loud.proposal).toBeUndefined()
+  expect(loud.text).not.toContain('AI')
+  const at = '/dca/7/on'
+  expect((await pc.call('change', [{ address: at, value: false }])).value.ok).toBe(true)
+  await play('normal', 100)
+  const off = await press('quiet', '', 'ch/01')
+  expect(off.proposal).toBeUndefined()
+  expect(off.text).toMatch(/DCA 7.*뮤트를 눌러/)
+})
+
+test('짝지은 버스는 보호와 30초 한도도 함께 본다', async () => {
+  const helper = await volunteer()
+  sim.set('/config/buslink/11-12', true)
+  await play('normal', 100)
+  const put = (n: number, value: number) =>
+    pc.call('change', [{ address: `/bus/${n}/mix/fader`, value }])
+  expect((await put(11, 4)).value.ok).toBe(true)
+  expect((await put(12, 6)).value.ok).toBe(true)
+  expect((await put(11, 9)).value.text).toContain('30초')
+  await strip('bus/11', { protected: true })
+  await new Promise((r) => setTimeout(r, 2100)) // 「조작 중」이 풀릴 때까지
+  const r = await helper.call('change', [{ address: '/bus/12/mix/fader', value: -5 }])
+  expect(r.value.text).toContain('관리자만')
+})
+
+test('보내는 양을 바꾸는 카드는 버스의 쓰임에 맞게 묻는다', async () => {
+  await strip('bus/01', { name: '인도자', kind: '모니터', place: '무대 왼쪽' })
+  await play('normal')
+  sim.set('/ch/04/mix/01/level', -10)
+  await play('normal', 100)
+  const item = await press('quiet', '무대', 'ch/04')
+  const r = await pc.call('applyProposal', item.id, 0, false)
+  expect(r.value.text).toMatch(/인도자.*무대 왼쪽/)
+})
+
 test('보호한 채널은 카드로 만들지 않고 이유를 알리며, 이상한 요청은 거절한다', async () => {
   await strip('ch/04', { protected: true })
   await play('normal')

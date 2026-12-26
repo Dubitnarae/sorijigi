@@ -80,7 +80,8 @@ export function StripMap() {
       <h2>채널 맵</h2>
       <p className="dim">
         이름을 비워 두면 믹서에 적힌 이름을 씁니다. 흐린 종류는 이름으로 짐작한 것이니 맞는지 보고
-        골라 주세요. 보호한 채널은 관리자만 바꿀 수 있고 AI도 건드리지 않습니다.
+        골라 주세요. 보호한 채널은 관리자만 바꿀 수 있고 AI도 건드리지 않습니다. 묶인 DCA와 뮤트
+        그룹은 사람이 누르면 함께 바뀝니다.
       </p>
       <div className="banks">
         {(['ch', 'bus', 'mtx'] as const).map((k) => (

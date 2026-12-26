@@ -51,6 +51,8 @@ export type Check = {
   limits: Limits
   /** 사람이 보호로 표시한 채널·버스 */
   isProtected: boolean
+  /** 모니터나 방송으로 보내는 양이면 누구에게 들리는지 알리는 글 */
+  sendsTo?: string
   /** 이 입력이 지금 찌그러지고 있음 */
   clipping?: boolean
   /** 메인 출력이 이미 크다 */
@@ -65,6 +67,7 @@ const confirm = (text: string): Verdict => ({ need: 'confirm', text })
 
 /** 빠른 버튼의 답에서는 AI 라는 말을 빼려고 이 글을 알아본다 */
 export const GUARDED = '보호 표시된 채널이라 AI 제안으로 바꿀 수 없습니다.'
+export const GUARDED_GROUP = '보호 표시된 채널이 묶여 있어 AI 제안으로 바꿀 수 없습니다.'
 
 /** 되돌리기·복원도 지켜야 하는 잠금 */
 function locked(kind: Kind | undefined, c: Check): Verdict {
@@ -79,7 +82,8 @@ function locked(kind: Kind | undefined, c: Check): Verdict {
   if (kind === 'pan' && c.source === 'proposal')
     return no('좌우 위치(팬)는 AI 제안으로 바꿀 수 없습니다.')
   if (c.isProtected) {
-    if (c.source === 'proposal') return no(GUARDED)
+    if (c.source === 'proposal')
+      return no(kind === 'muteGroup' || c.address.startsWith('/dca/') ? GUARDED_GROUP : GUARDED)
     if (c.role !== 'admin') return no('보호 표시된 채널이라 관리자만 바꿀 수 있습니다.')
   }
 }
@@ -149,7 +153,9 @@ export function check(c: Check): Verdict {
       return (
         limit(c, 'send') ??
         (c.source === 'proposal'
-          ? confirm('모니터로 가는 소리가 바뀝니다. 누가 듣는 모니터인지 확인해 주세요.')
+          ? confirm(
+              c.sendsTo ?? '버스로 보내는 소리가 바뀝니다. 그 버스를 어디에 쓰는지 확인해 주세요.',
+            )
           : undefined)
       )
     default:

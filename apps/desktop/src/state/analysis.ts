@@ -11,7 +11,10 @@ const CLIP_HOLD_MS = 3000
 const PEAK_OVER_DB = 15 // 주변보다 이만큼 튀어나와야 봉우리
 const PEAK_MIN_DB = -55
 const RING_MS = 1000
+const HOLD_MS = 300 // 드럼 같은 소리에 묻혀 봉우리로 안 보여도 이만큼은 이어진 것으로 본다
 const BROADCAST_MS = 10_000
+
+type Peak = { since: number; last: number; level: number }
 
 class Ring {
   #at: number[] = []
@@ -36,8 +39,8 @@ class Ring {
 export class Analysis {
   #rings = new Map<string, Ring>()
   #rta: { at: number; bands: number[] }[] = []
-  /** 봉우리가 처음 보인 때(RTA 칸 번호마다) */
-  #peaks = new Map<number, { since: number; level: number }>()
+  /** 봉우리가 처음 보인 때와 마지막으로 보인 때, 가장 컸던 크기(RTA 칸 번호마다) */
+  #peaks = new Map<number, Peak>()
   #latest: MeterFrame = { ch: [], bus: [], mtx: [], main: [] }
   #now: () => number
 
@@ -84,7 +87,7 @@ export class Analysis {
 
   #addRta(at: number, bands: number[]) {
     this.#rta = [...this.#rta.filter((r) => r.at >= at - 5000), { at, bands }]
-    const seen = new Map<number, { since: number; level: number }>()
+    const seen = new Map<number, Peak>()
     for (let i = 2; i < bands.length - 2; i++) {
       const db = bands[i]
       if (db < PEAK_MIN_DB || db < bands[i - 1] || db < bands[i + 1]) continue
@@ -99,9 +102,15 @@ export class Analysis {
       seen.set(
         i,
         steady
-          ? { since: before.since, level: Math.max(before.level, db) }
-          : { since: at, level: db },
+          ? { since: before.since, last: at, level: Math.max(before.level, db) }
+          : { since: at, last: at, level: db },
       )
+    }
+    // 큰 소리에 묻힌 것이면 그 칸은 그대로 크다. 끊긴 음이면 조용해지므로 잇지 않는다
+    for (const [i, p] of this.#peaks) {
+      const around = [i - 1, i, i + 1]
+      if (at - p.last > HOLD_MS || around.some((k) => seen.has(k))) continue
+      if (Math.max(...around.map((k) => bands[k])) >= p.level - 3) seen.set(i, p)
     }
     this.#peaks = seen
   }

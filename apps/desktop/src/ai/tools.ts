@@ -141,6 +141,7 @@ export function overview(c: Context) {
         l && (l.no_signal ? '무신호' : `peak ${l.peak_dBFS} avg ${l.average_dBFS}`),
         l?.clips && `찌그러짐 ${l.clips}회`,
         why.length && `꺼짐(${why.join(', ')})`,
+        s.id.startsWith('ch') && c.values[`/${s.id}/mix/st`] === false && '메인 보내기 꺼짐',
       ]
         .filter(Boolean)
         .join(' | ')
@@ -162,6 +163,15 @@ function settings(c: Context, id: string, sends: boolean) {
     if (h !== undefined) out[`${headamp(h)}/gain`] = round(c.values[`${headamp(h)}/gain`])
   }
   return out
+}
+/** 소리가 끊기거나 안 나가는 이유가 되지만 이 프로그램으로는 못 바꾸는 것 */
+const fixed = (c: Context, id: string) => {
+  const say = (leaf: string) => (c.values[`/${id}/${leaf}`] === false ? '꺼짐' : '켜짐')
+  return {
+    '잡음 막기(게이트)': say('gate/on'),
+    '소리 눌러 주기(컴프레서)': say('dyn/on'),
+    '메인으로 보내기': say('mix/st'),
+  }
 }
 export const dcasOf = (c: Context, id: string) => {
   const bits = Number(c.values[`/${id}/grp/dca`] ?? 0)
@@ -237,6 +247,25 @@ export async function makeOption(
   }
 }
 
+const DB = /\/(fader|level|gain|trim|g)$/
+/** 적은 말과 반대로 움직이거나 맞춰 둔 음색 칸을 덮어쓰는 제안이면 AI 에게 돌려줄 이유 */
+function mistaken(values: Values, title: string, items: ProposalOption['items']) {
+  const up = /올리|올려|키우|키워|크게/.test(title)
+  const down = /내리|내려|줄이|줄여|낮추|낮춰|깎|작게/.test(title)
+  const moves = items.filter((i) => DB.test(i.address)).map((i) => +i.to - +i.from)
+  // 게인을 내리고 페이더를 올리는 것처럼 두 방향이 섞인 카드는 바른 것이다
+  if (up !== down && moves.length && moves.every((m) => (up ? m < 0 : m > 0)))
+    return `제목은 ${up ? '올리기' : '내리기'}인데 적은 값으로 바꾸면 소리가 ${up ? '작아집니다' : '커집니다'}. value 는 더할 양이 아니라 바꾼 뒤의 값입니다.`
+  for (const { address, from, to } of items) {
+    const [, band, leaf] = address.match(/^(.*\/eq\/\d)\/(f|type)$/) ?? []
+    const used = Math.abs(Number(values[`${band}/g`] ?? 0)) >= 0.5
+    if (!band || !used || from === to) continue
+    // 조금 맞추는 것은 괜찮다. 반 옥타브 넘게 옮기면 다른 소리를 위해 맞춘 것이 사라진다
+    if (leaf === 'type' || Math.abs(Math.log2(+to / +from)) > 0.5)
+      return `${address}: 이미 쓰고 있는 칸(세기가 0이 아님)이라 옮기면 맞춰 둔 것이 사라집니다. 빈 칸을 쓰고, 빈 칸이 없으면 가장 가까운 칸의 세기만 바꾸거나 페이더로 하세요.`
+  }
+}
+
 export const TOOLS: Tool[] = [
   {
     name: 'get_overview',
@@ -289,6 +318,7 @@ export const TOOLS: Tool[] = [
           dca: dcasOf(c, s.id),
           level: s.id.startsWith('dca') ? undefined : level(c, s.id),
           settings: settings(c, s.id, input.sends === true),
+          ...(s.id.startsWith('ch') && { '참고(바꿀 수 없음, 믹서에서 확인)': fixed(c, s.id) }),
         })),
         ...(found.length > FOUND_MAX && { more: found.slice(FOUND_MAX).map((s) => s.id) }),
       })
@@ -426,7 +456,11 @@ export const TOOLS: Tool[] = [
         }
         const r = await makeOption(c, { title, reason, effect, items })
         if ('refused' in r) wrong.push(`${i + 1}번: ${r.rule ?? r.refused}`)
-        else options.push(r)
+        else {
+          const why = mistaken(c.values, title, r.items)
+          if (why) wrong.push(`${i + 1}번: ${why}`)
+          else options.push(r)
+        }
       }
       return wrong.length
         ? { text: wrong.join('\n'), error: true }

@@ -1,5 +1,5 @@
 // 주소와 값을 사람이 읽는 말로
-import { headampUsers, OFF_DB, two, type Value, type Values } from './mixer.ts'
+import { headampUsers, OFF_DB, two, type StripInfo, type Value, type Values } from './mixer.ts'
 
 export const dbText = (v: Value | undefined) =>
   typeof v !== 'number' ? '–' : v <= OFF_DB ? '-∞' : `${v > 0 ? '+' : ''}${+v.toFixed(1)}`
@@ -13,6 +13,13 @@ export function stripName(values: Values, strip: string): string {
   const what = { ch: '채널', bus: '버스', mtx: '매트릭스', dca: 'DCA' }[kind] ?? kind
   return `${what} ${Number(n)}${name ? ` ${name}` : ''}`
 }
+
+/** 채널 맵에 적은 이름을 믹서 이름보다 먼저 쓴다. 값이 수천 개라 베끼지 않고 겹쳐 본다(주소로 읽기만 된다) */
+export const named = (values: Values, strips: StripInfo[]): Values =>
+  Object.assign(
+    Object.create(values) as Values,
+    Object.fromEntries(strips.flatMap((s) => (s.name ? [[`/${s.id}/config/name`, s.name]] : []))),
+  )
 
 /** 이름이 많으면 앞의 몇 개만 */
 export const some = (texts: string[], most = 6) =>
@@ -64,4 +71,16 @@ export function valueText(address: string, v: Value): string {
   if (address.endsWith('/pan'))
     return Math.round(v) ? `${v < 0 ? '왼쪽' : '오른쪽'} ${Math.abs(Math.round(v))}` : '가운데'
   return String(+v.toFixed(1))
+}
+
+/** 크기가 바뀌는 항목이면 어느 쪽으로 얼마나. 음수끼리는 어느 쪽이 큰지 알아보기 어렵다 */
+export function moveText(address: string, from: Value, to: Value): string {
+  if (!/\/(fader|level|gain|trim|g)$/.test(address)) return ''
+  const by = (to as number) - (from as number)
+  if (!by) return ''
+  const amount =
+    Math.min(from as number, to as number) <= OFF_DB
+      ? ''
+      : `${dbText(Math.abs(by)).replace('+', '')} dB `
+  return `${amount}${by > 0 ? '커짐' : '작아짐'}`
 }

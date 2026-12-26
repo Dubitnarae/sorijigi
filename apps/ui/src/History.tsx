@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { label, valueText } from '../../../packages/shared/labels.ts'
+import { label, moveText, named, valueText } from '../../../packages/shared/labels.ts'
 import {
   SCOPES,
   type ChangeResult,
@@ -17,10 +17,12 @@ const when = (at: number) =>
 const SOURCE = { manual: '직접 조작', proposal: 'AI 제안', restore: '되돌리기·복원' }
 
 export function Change({ address, from, to }: { address: string; from: Value; to: Value }) {
-  const name = useStore((s) => label(s.values, address))
+  const name = useStore((s) => label(named(s.values, s.shared.strips), address))
+  const move = moveText(address, from, to)
   return (
     <div>
       {name}: {valueText(address, from)} → <b>{valueText(address, to)}</b>
+      {move && <small> ({move})</small>}
     </div>
   )
 }

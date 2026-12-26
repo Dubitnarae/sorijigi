@@ -1,7 +1,9 @@
 // 사람이 정하는 설정: 채널 맵, 안전 한도, 예배 시간표, 프리셋. 밖에서 온 값은 여기서 검사한 뒤에만 저장한다.
 import {
+  busPair,
   DEFAULT_LIMITS,
   headampUsers,
+  membersOf,
   SCOPES,
   two,
   type Limits,
@@ -123,14 +125,25 @@ export function config({ sql, getSetting, setSetting }: Db) {
     savePreset: (name: string, scope: Scope, data: Values) =>
       storePreset(checkPreset({ at: Date.now(), name, scope, data })),
     deletePreset: (id: number) => void sql.prepare('DELETE FROM presets WHERE id = ?').run(id),
-    /** 입력 게인은 채널이 아니라 마이크 입력에 달려 있어, 그 입력을 쓰는 채널을 찾아 본다 */
-    isProtected(address: string, values?: Map<string, Value>) {
+    /**
+     * 입력 게인은 채널이 아니라 마이크 입력에 달려 있어, 그 입력을 쓰는 채널을 찾아 본다.
+     * group 이면 DCA·뮤트 그룹에 묶인 채널도 본다. 사람은 급히 묶음을 꺼야 하므로 AI 제안에만 쓴다
+     */
+    isProtected(address: string, values?: Map<string, Value>, group = false) {
       if (!guarded.length) return false
-      const head = address.match(/^\/headamp\/(\d{3})/)
-      if (!head) return guarded.includes(address.split('/').slice(1, 3).join('/'))
-      return headampUsers(Object.fromEntries(values ?? []), Number(head[1])).some((c) =>
-        guarded.includes(`ch/${two(c)}`),
-      )
+      const id = address.split('/').slice(1, 3).join('/')
+      if (guarded.includes(id)) return true
+      const [, head] = address.match(/^\/headamp\/(\d{3})/) ?? []
+      const [, dca, mute] = address.match(/^\/dca\/(\d)|^\/config\/mute\/(\d)/) ?? []
+      if (!head && !dca && !mute && !id.startsWith('bus')) return false
+      const all = Object.fromEntries(values ?? [])
+      if (head) return headampUsers(all, Number(head)).some((c) => guarded.includes(`ch/${two(c)}`))
+      if (dca || mute)
+        return (
+          group &&
+          membersOf(all, dca ? 'dca' : 'mute', Number(dca ?? mute)).some((c) => guarded.includes(c))
+        )
+      return guarded.includes(busPair(all, id) ?? '')
     },
     saveStrip(info: StripInfo) {
       store(checkStrip(info))
