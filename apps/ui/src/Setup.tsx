@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   BUS_KINDS,
+  CONTACT_MAX,
   guessKind,
   KINDS,
   two,
@@ -190,6 +191,43 @@ function LimitsForm() {
   )
 }
 
+function Contact() {
+  const saved = useStore((s) => s.shared.contact)
+  const [draft, setDraft] = useDraft<{ text: string }>('contact')
+  return (
+    <form
+      className="card"
+      onSubmit={async (e) => {
+        e.preventDefault()
+        if ((await tryCall(api.saveContact(draft!.text).then(() => true))) !== true) return
+        setDraft(null)
+        toast('저장했습니다.')
+      }}
+    >
+      <h3>관리자 연락처</h3>
+      <p className="dim">
+        문제 해결 안내로 안 될 때 봉사자가 연락할 곳입니다. 안내의 끝에 관리자와 봉사자에게만
+        보입니다. 신고자, 원격 지원, AI에는 보내지 않고 설정 백업에도 넣지 않습니다.
+      </p>
+      <label>
+        이름과 번호
+        <input
+          value={draft?.text ?? saved}
+          maxLength={CONTACT_MAX}
+          placeholder="예: 김집사 010-0000-0000"
+          onChange={(e) => setDraft({ text: e.target.value })}
+        />
+      </label>
+      <div className="banks">
+        <button className="primary" disabled={!draft}>
+          저장
+        </button>
+        {draft && <Discard onClick={() => setDraft(null)} />}
+      </div>
+    </form>
+  )
+}
+
 /** 파일로 바꾸면 무엇이 몇 개가 되는지. 파일에 없는 것은 그대로 둔다 */
 function inFile(json: string) {
   try {
@@ -304,6 +342,7 @@ export function Settings({ connect }: { connect: React.ReactNode }) {
         <About />
         <ViewOnly />
         <Schedule />
+        <Contact />
         <Remote />
         <Backup />
         <LogExport />

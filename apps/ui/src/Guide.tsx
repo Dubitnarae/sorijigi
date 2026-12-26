@@ -8,6 +8,7 @@ export function Guide({ id, onClose }: { id: string; onClose: () => void }) {
   /** 지나온 단계. 끝나면 마지막이 solved 나 call-leader 다 */
   const [path, setPath] = useState([start])
   const service = useStore((s) => s.shared.service)
+  const contact = useStore((s) => s.shared.contact)
   const now = path.at(-1)!
   const node = nodes[now]
   const top = useRef<HTMLElement>(null)
@@ -31,6 +32,11 @@ export function Guide({ id, onClose }: { id: string; onClose: () => void }) {
               ? '해결됐습니다.'
               : LEADER.replace('음향 리더', '음향 리더(관리자)')}
         </p>
+        {!node && now !== 'solved' && contact && (
+          <p>
+            관리자 연락처: <strong>{contact}</strong>
+          </p>
+        )}
       </div>
       {node?.options.map((o) => (
         <button

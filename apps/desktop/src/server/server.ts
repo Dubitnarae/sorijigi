@@ -7,6 +7,7 @@ import { once } from 'node:events'
 import nodePath, { extname } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
 import {
+  CONTACT_MAX,
   headampUsers,
   HOLD_MS,
   NOTE_MAX,
@@ -27,6 +28,7 @@ import {
   type Me,
   type MeterFrame,
   type MixerStatus,
+  type Noted,
   type Notes,
   type Precheck,
   type RemoteState,
@@ -66,6 +68,7 @@ const PING_MS = 10_000
 const BEAT_MS = 1000
 const MAX_REPORTS = 20
 const REPORT_MS = 5000
+const NOTED_MS = 3600_000 // 지난 예배의 확인이 다시 보이지 않게 한다
 const KICKED = 4001
 const SUPPORT_MS = 3600_000
 const GOODBYE_MS = 500
@@ -307,10 +310,15 @@ export async function startServer({
     checks: {},
     notes: { note: '', next: '' },
     lastNext: null,
+    contact: '',
   })
   const forPeer = <T>(me: Me | undefined, v: T): T => {
-    if (me?.support) return support?.names ? v : mask(v, names())
     const m = v as ServerMessage | undefined
+    if (me?.support) {
+      // 이름을 보내기로 했어도 연락처는 교회 밖으로 내보내지 않는다
+      const own = (m?.t === 'shared' ? { ...m, shared: { ...m.shared, contact: '' } } : v) as T
+      return support?.names ? own : mask(own, names())
+    }
     return me?.role === 'reporter' && m?.t === 'shared'
       ? ({ ...m, shared: forReporter(m.shared) } as T)
       : v
@@ -334,6 +342,17 @@ export async function startServer({
   let lastReport = 0
   /** 기기 이름마다 마지막으로 알린 때 */
   const reportedAt = new Map<string, number>()
+  /** 기기 이름마다 방송실에서 확인한 마지막 신고 */
+  const noted = new Map<string, Noted>()
+  /** 같은 이름으로 나중에 들어온 다른 사람에게는 주지 않는다 */
+  const notedFor = (s: Session) => {
+    const n = noted.get(s.name)
+    return n && s.at <= n.at && Date.now() - n.at < NOTED_MS ? n : null
+  }
+  const tellNoted = (name: string) => {
+    for (const { ws, session } of peers)
+      if (session?.name === name) send(ws, { t: 'noted', noted: notedFor(session) })
+  }
   const remoteState = (): RemoteState => ({
     on: !!remote,
     urls: remote ? lanAddresses().map((ip) => `http://${ip}:${remote!.port}`) : [],
@@ -731,6 +750,8 @@ export async function startServer({
       checks: items,
       notes,
       lastNext: lastNext(),
+      // 데모에서도 실제로 연락할 곳이 보여야 한다
+      contact: appDb.getSetting('contact') ?? '',
     }
   }
   const adminOnly = (who: Me) => {
@@ -1097,6 +1118,7 @@ export async function startServer({
         throw new Error('조금 전에 알렸습니다. 5초 뒤에 다시 보내 주세요.')
       }
       reportedAt.set(who.name, at)
+      if (noted.delete(who.name)) tellNoted(who.name)
       // 답답해서 여러 번 눌러도 방송실에는 한 줄로 보인다
       reports = again
         ? reports.map((r) => (r === again ? { ...r, at } : r))
@@ -1107,8 +1129,22 @@ export async function startServer({
       broadcast({ t: 'reports', reports })
     },
     closeReport(_who, id) {
-      reports = reports.filter((r) => r.id !== id)
+      const r = reports.find((x) => x.id === id)
+      if (!r) return // 다른 기기에서 먼저 눌렀다
+      reports = reports.filter((x) => x !== r)
       broadcast({ t: 'reports', reports })
+      noted.set(r.who, { id: r.id, at: Date.now(), text: r.text })
+      tellNoted(r.who)
+    },
+    saveContact(who, text) {
+      adminOnly(who)
+      appDb.setSetting(
+        'contact',
+        String(text ?? '')
+          .trim()
+          .slice(0, CONTACT_MAX),
+      )
+      broadcast({ t: 'shared', shared: shared() })
     },
     setRemote(who, on) {
       pcOnly(who)
@@ -1157,7 +1193,9 @@ export async function startServer({
       { t: 'support', support: supportState() },
     ]
     for (const m of first) if (maySee(me, m.t)) send(peer.ws, forPeer(me, m))
-    if (session) tellRemote()
+    if (!session) return
+    send(peer.ws, { t: 'noted', noted: notedFor(session) })
+    tellRemote()
   }
   async function enter(peer: Peer, { name, args }: ClientMessage): Promise<unknown> {
     // 인터넷 쪽에서는 지원 열쇠만 받는다. 교회 PIN 은 여기서 맞혀 볼 수 없다

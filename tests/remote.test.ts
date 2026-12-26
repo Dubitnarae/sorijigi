@@ -6,6 +6,7 @@ import { DEFAULT_LIMITS } from '../packages/shared/mixer.ts'
 import type {
   Me,
   MixerStatus,
+  Noted,
   RemoteState,
   Report,
   ServerMessage,
@@ -48,6 +49,7 @@ async function open(url: string) {
     versions: [] as string[],
     held: {} as Record<string, string>,
     reports: [] as Report[],
+    noted: undefined as Noted | null | undefined,
     shared: undefined as Shared | undefined,
     remote: undefined as RemoteState | undefined,
     closed: 0,
@@ -69,6 +71,7 @@ async function open(url: string) {
     if (m.t === 'held') seen.held[m.address] = m.name
     if (m.t === 'shared') seen.shared = m.shared
     if (m.t === 'reports') seen.reports = m.reports
+    if (m.t === 'noted') seen.noted = m.noted
     if (m.t === 'remote') seen.remote = m.remote
     if (m.t === 'beat') seen.beat = m.n
     if (m.t === 'reply') waiting.get(m.id)?.(m)
@@ -193,6 +196,7 @@ test('신고자는 보기와 신고만 할 수 있다', async () => {
     ['setRemote', false],
     ['kick', 1],
     ['closeReport', 1],
+    ['saveContact', 'x'],
     ['check', 'wl-battery', true],
     ['saveNote', 'next', 'x'],
     ['login', 'x', ADMIN],
@@ -223,6 +227,53 @@ test('같은 사람이 여러 번 알려도 한 줄이고, 다른 신고는 5초
   await vi.waitFor(() => expect(pc.seen.reports[0].at).toBeGreaterThan(at))
   expect(pc.seen.reports.map((x) => x.id)).toEqual([id, id + 1])
   await r.call('report', '너무 커요')
+})
+
+test('방송실에서 확인하면 신고한 그 기기에만 알리고, 끊겨 있었으면 다시 이어질 때 알린다', async () => {
+  const [r, other] = [await tablet('안내석', REPORTER), await tablet('뒷자리', REPORTER)]
+  const helper = await tablet('앞 태블릿', HELPER)
+  await r.call('report', '안 들려요')
+  await vi.waitFor(() => expect(helper.seen.reports).toHaveLength(1))
+  const { id } = helper.seen.reports[0]
+  await helper.call('closeReport', id)
+  await vi.waitFor(() => expect(r.seen.noted).toMatchObject({ id, text: '안 들려요' }))
+  expect(JSON.stringify(r.seen.noted)).not.toContain('앞 태블릿')
+  for (const who of [other, helper, pc]) expect(who.seen.noted ?? null).toBeNull()
+  // 이미 확인한 것을 다른 기기에서 또 눌러도 그대로다
+  const { at } = r.seen.noted!
+  await pc.call('closeReport', id)
+  expect(r.seen.noted!.at).toBe(at)
+
+  // 새로 알리면 앞의 확인은 지운다
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 5000 })
+  await r.call('report', '너무 커요')
+  await vi.waitFor(() => expect(r.seen.noted).toBeNull())
+  r.ws.close()
+  await vi.waitFor(() => expect(pc.seen.reports).toHaveLength(1))
+  await pc.call('closeReport', pc.seen.reports[0].id)
+  const back = await open(server.remoteURL()!)
+  await back.call('resume', r.token)
+  await vi.waitFor(() => expect(back.seen.noted).toMatchObject({ text: '너무 커요' }))
+  // 지난 예배의 확인은 다시 보이지 않는다
+  vi.setSystemTime(Date.now() + 2 * 3600_000)
+  const late = await open(server.remoteURL()!)
+  await late.call('resume', r.token)
+  await vi.waitFor(() => expect(late.seen.noted).toBeNull())
+})
+
+test('관리자 연락처는 관리자만 적고, 봉사자까지만 보이며, 설정 백업에 들지 않는다', async () => {
+  const CONTACT = '김집사 010-1234-5678'
+  const helper = await tablet('앞 태블릿', HELPER)
+  const r = await tablet('안내석', REPORTER)
+  expect((await helper.call('saveContact', 'x')).error).toContain('관리자만')
+  expect((await pc.call('saveContact', ` ${CONTACT} `)).error).toBeUndefined()
+  await vi.waitFor(() => expect(helper.seen.shared!.contact).toBe(CONTACT))
+  await vi.waitFor(() => expect(r.seen.shared).toBeDefined())
+  expect(r.seen.shared!.contact).toBe('')
+  expect(JSON.stringify(r.seen.shared)).not.toContain(CONTACT)
+  expect((await pc.call('exportAll')).value).not.toContain(CONTACT)
+  await pc.call('saveContact', '')
+  await vi.waitFor(() => expect(helper.seen.shared!.contact).toBe(''))
 })
 
 test('신고자에게는 메모·체크·남긴 말을 보내지 않는다', async () => {

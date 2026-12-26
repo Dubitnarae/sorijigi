@@ -13,6 +13,7 @@ import {
   type LogEntry,
   type Me,
   type MixerStatus,
+  type Noted,
   type RemoteState,
   type Report,
   type ServerMessage,
@@ -35,6 +36,8 @@ type Store = {
   /** 다른 기기가 움직이는 값: 주소 → 그 기기 이름 */
   held: Record<string, string>
   reports: Report[]
+  /** 이 기기에서 알린 것 가운데 방송실에서 확인한 마지막 것 */
+  noted: Noted | null
   remote: RemoteState | null
   update: UpdateState | null
   support: SupportState | null
@@ -56,6 +59,7 @@ let store: Store = {
   stale: false,
   held: {},
   reports: [],
+  noted: null,
   remote: null,
   update: null,
   support: null,
@@ -75,6 +79,7 @@ let store: Store = {
     checks: {},
     notes: { note: '', next: '' },
     lastNext: null,
+    contact: '',
   },
   log: [],
   alerts: [],
@@ -230,7 +235,11 @@ function open() {
     } else if (m.t === 'login') void enter()
     else if (m.t === 'held') hold(m.address, m.name)
     else if (m.t === 'reports') set({ reports: m.reports })
-    else if (m.t === 'remote') set({ remote: m.remote })
+    else if (m.t === 'noted') {
+      // 믹서 탭을 보고 있어도 알 수 있게 한 번 띄운다
+      if (m.noted && m.noted.id !== store.noted?.id) toast('방송실에서 확인했습니다.')
+      set({ noted: m.noted })
+    } else if (m.t === 'remote') set({ remote: m.remote })
     else if (m.t === 'update') set({ update: m.update })
     else if (m.t === 'support') set({ support: m.support })
     else if (m.t === 'log')

@@ -9,6 +9,9 @@ import {
 } from '../../../packages/shared/mixer.ts'
 import { api, toast, tryCall, useStore } from './store.ts'
 
+const clock = (at: number) =>
+  new Date(at).toLocaleTimeString('ko', { hour: '2-digit', minute: '2-digit' })
+
 /** 글을 쓰지 않고 누르기만 해서 증상을 알린다 */
 export function Quick({ onPick }: { onPick: (q: QuickPick) => void }) {
   const [place, setPlace] = useState<Place | ''>('')
@@ -42,6 +45,7 @@ export function Quick({ onPick }: { onPick: (q: QuickPick) => void }) {
 /** 신고자의 화면 */
 export function ReportForm() {
   const [text, setText] = useState('')
+  const noted = useStore((s) => s.noted)
   const send = async (t: string, quick?: QuickPick) => {
     if ((await tryCall(api.report(t, quick).then(() => true))) !== true) return false
     toast('방송실에 알렸습니다.')
@@ -52,6 +56,11 @@ export function ReportForm() {
       <header>
         <strong>방송실에 알리기</strong>
       </header>
+      <div role="status">
+        {noted && (
+          <p className="check ok">{`방송실에서 확인했습니다(${clock(noted.at)}): ${noted.text}`}</p>
+        )}
+      </div>
       <p className="dim">어디서 어떤 소리가 불편한지 눌러 주세요.</p>
       <Quick onPick={(q) => void send(quickText(q), q)} />
       <form
@@ -91,10 +100,7 @@ export function Reports({ onAsk }: { onAsk: () => void }) {
     <div className="reports" role="alert">
       <span>
         신고 · {r.who}: <strong>{r.text}</strong>
-        {same.length > 1 && ` (같은 신고 ${same.length}건)`}{' '}
-        <small>
-          {new Date(r.at).toLocaleTimeString('ko', { hour: '2-digit', minute: '2-digit' })}
-        </small>
+        {same.length > 1 && ` (같은 신고 ${same.length}건)`} <small>{clock(r.at)}</small>
       </span>
       {r.quick && !support && (
         <button

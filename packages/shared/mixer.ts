@@ -58,6 +58,8 @@ export const quickText = ({ symptom, place }: QuickPick) =>
 
 /** quick 이 있으면 빠른 버튼으로 보낸 신고라 바로 진단할 수 있다 */
 export type Report = { id: number; at: number; who: string; text: string; quick?: QuickPick }
+/** 방송실에서 확인한 신고. 신고한 그 기기에만 보낸다 */
+export type Noted = { id: number; at: number; text: string }
 export type RemoteState = {
   on: boolean
   /** 태블릿에서 열 주소. 앞의 것일수록 맞을 가능성이 크다 */
@@ -119,6 +121,7 @@ export type Checks = Record<string, { who: string; at: number }>
 /** 체크리스트 아래에 적는 글. note 는 특이사항, next 는 다음 사람에게 */
 export type Notes = { note: string; next: string }
 export const NOTE_MAX = 500
+export const CONTACT_MAX = 100
 /** 지난번에 적은 「다음 사람에게」. day 는 적은 날(2026-12-27) */
 export type LastNext = { day: string; next: string }
 export type Snapshot = { id: number; at: number; reason: string }
@@ -277,6 +280,8 @@ export type Api = {
   logout: () => void
   report: (text: string, quick?: QuickPick) => void
   closeReport: (id: number) => void
+  /** 급할 때 연락할 곳. 빈 글이면 지운다 */
+  saveContact: (text: string) => void
   setRemote: (on: boolean) => void
   /** 빈 글이면 그 역할의 접속을 막는다 */
   savePin: (role: Role, pin: string) => void
@@ -383,6 +388,8 @@ export type Shared = {
   notes: Notes
   /** 오늘 말고 가장 최근에 남긴 「다음 사람에게」 */
   lastNext: LastNext | null
+  /** 관리자 연락처. 신고자와 원격 지원에는 비워서 보낸다 */
+  contact: string
 }
 
 /** 서버 → 화면 */
@@ -400,6 +407,8 @@ export type ServerMessage =
   /** 다른 기기가 이 값을 움직이는 중. name 이 비면 놓은 것 */
   | { t: 'held'; address: string; name: string }
   | { t: 'reports'; reports: Report[] }
+  /** 신고한 기기에만: 방송실에서 확인한 마지막 신고. 새로 알리면 비운다 */
+  | { t: 'noted'; noted: Noted | null }
   | { t: 'remote'; remote: RemoteState }
   | { t: 'update'; update: UpdateState | null }
   /** 방송실 PC 에만 보낸다 */

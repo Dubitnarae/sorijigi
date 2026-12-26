@@ -186,6 +186,7 @@ test('이름은 고른 때에만 나간다', async () => {
     .prepare('INSERT INTO change_log (at, who, source, reason, items) VALUES (?, ?, ?, ?, ?)')
     .run(1, '이음길 · 조봉사자', 'manual', '', '[]')
   await pc.call('report', '방송실 PC로 조봉사자에게 알려 주세요')
+  await pc.call('saveContact', '010-1234-5678')
   const hidden = await begin()
   const dev = await open(hidden.url)
   await dev.call('resume', hidden.key)
@@ -206,6 +207,14 @@ test('이름은 고른 때에만 나간다', async () => {
   const shown = await begin(true)
   expect(shown.key).not.toBe(hidden.key)
   expect(JSON.stringify((await shown.ask()).body)).toContain(NAME)
+  // 관리자 연락처는 이름을 보내기로 했어도 나가지 않는다
+  const named = await open(shown.url)
+  await named.call('resume', shown.key)
+  expect(named.seen.raw).toContain('"contact":""')
+  await pc.call('setViewOnly', true)
+  await vi.waitFor(() => expect(named.seen.raw).toContain('"viewOnly":true'))
+  for (const raw of [dev.seen.raw, named.seen.raw, JSON.stringify((await shown.ask()).body)])
+    expect(raw).not.toContain('010-1234-5678')
 })
 
 test('끝내거나 한 시간이 지나거나 터널이 끊기면 바로 닫힌다', async () => {
