@@ -102,6 +102,7 @@ export class Sweeper {
   #running: Promise<unknown> = Promise.resolve()
   #retry: NodeJS.Timeout | undefined
   #closed = false
+  #backing: Promise<boolean> = Promise.resolve(true)
 
   constructor(deps: Deps) {
     this.#d = deps
@@ -187,13 +188,29 @@ export class Sweeper {
     return true
   }
 
+  /** 음색이나 저음 잘라내기가 바뀐 채널은 다시 듣기 전에는 옛 결과로 카드를 만들지 않는다 */
+  changed(values: Record<string, unknown>) {
+    const chs = new Set(
+      Object.keys(values).map((a) => Number(/^\/ch\/(\d\d)\/(eq|preamp\/hp)/.exec(a)?.[1])),
+    )
+    const old = (r: SweepResult) => chs.has(r.ch) && r.issues.length > 0 && !r.stale
+    if (!this.state.results.some(old)) return
+    this.#set({ results: this.state.results.map((r) => (old(r) ? { ...r, stale: true } : r)) })
+  }
+
   status({ phase }: MixerStatus) {
     if (phase === 'ready') void this.#running.then(() => this.back()).catch(() => {})
     else this.stop('믹서와 끊겼거나 씬이 바뀌어 멈췄습니다.')
   }
 
   /** 분석기를 처음 듣던 곳으로 돌린다. 되돌릴 것이 없거나 되돌렸으면 true */
-  async back(): Promise<boolean> {
+  back(): Promise<boolean> {
+    // 겹쳐 돌면 늦게 끝난 쪽이 새 점검이 적어 둔 번호를 지울 수 있어 하나씩 한다
+    this.#backing = this.#backing.catch(() => false).then(() => this.#back())
+    return this.#backing
+  }
+
+  async #back(): Promise<boolean> {
     const { db, engine, client } = this.#d
     const saved = db.getSetting(BACK)
     if (!saved) return true

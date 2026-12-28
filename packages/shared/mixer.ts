@@ -272,7 +272,14 @@ export const ISSUES = {
 }
 export type Issue = { what: keyof typeof ISSUES; hz: number }
 /** problem 은 듣지 못한 이유 */
-export type SweepResult = { ch: number; at: number; issues: Issue[]; problem?: string }
+export type SweepResult = {
+  ch: number
+  at: number
+  issues: Issue[]
+  problem?: string
+  /** 들은 뒤에 음색이나 저음 잘라내기가 바뀌었다 */
+  stale?: boolean
+}
 /** 채널 점검: 믹서의 분석기(RTA)로 목소리 마이크를 하나씩 듣는다 */
 export type Sweep = {
   on: boolean

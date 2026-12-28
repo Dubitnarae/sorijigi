@@ -40,6 +40,7 @@ function Row({ r, onCard }: { r: SweepResult; onCard: () => void }) {
       </small>
       {r.problem && <p className="warn">{r.problem}</p>}
       {!r.problem && !r.issues.length && <p className="check ok">거슬리는 소리가 없습니다.</p>}
+      {r.stale && <p className="dim">들은 뒤에 음색이 바뀌었습니다. 다시 들어 보세요.</p>}
       {r.issues.map(({ what, hz }) => (
         <div key={what}>
           <p>
@@ -47,7 +48,7 @@ function Row({ r, onCard }: { r: SweepResult; onCard: () => void }) {
             {what !== 'rumble' && `· ${hzText(hz)} 근처`}
             <small className="dim"> {ISSUES[what].todo}</small>
           </p>
-          {canChange && (
+          {canChange && !r.stale && (
             <button
               disabled={busy}
               onClick={async () => {

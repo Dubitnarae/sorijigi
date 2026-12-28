@@ -713,6 +713,7 @@ export async function startServer({
     client.on('change', (v) => {
       Object.assign(newValues, v)
       assistant.changed(v)
+      sweep.changed(v)
     })
     db.setSetting('mixerIp', host)
     broadcast(fullState())
@@ -1014,8 +1015,11 @@ export async function startServer({
     startSweep: (who, chs) => sweep.start(who, Array.isArray(chs) ? chs.map(Number) : undefined),
     stopSweep: () => sweep.stop('사람이 멈췄습니다.'),
     async sweepCard(who, ch, what) {
+      const result = sweep.state.results.find((r) => r.ch === ch)
+      if (result?.stale)
+        throw new Error('이 마이크의 음색이 바뀌었습니다. 다시 들은 뒤에 카드를 만들어 주세요.')
       const found = Object.hasOwn(ISSUES, String(what))
-        ? sweep.state.results.find((r) => r.ch === ch)?.issues.find((f) => f.what === what)
+        ? result?.issues.find((f) => f.what === what)
         : undefined
       if (!found) throw new Error('점검 결과가 바뀌었습니다. 다시 골라 주세요.')
       await assistant.suggest(who, `ch/${two(ch)}`, found)

@@ -145,11 +145,17 @@ test('찾은 것을 카드로 만들고, 적용한 뒤 다시 들으면 나아�
   const mud = pc.seen.chat.items.at(-1)!
   expect(mud.proposal!.options[0].items.map((i) => i.address)).toContain('/ch/01/eq/3/g')
   expect((await pc.call('applyProposal', mud.id, 0, false, true)).value.ok).toBe(true)
+  // 바꾼 뒤에는 다시 듣기 전까지 같은 카드를 또 만들지 않는다
+  expect((await pc.call('sweepCard', 1, 'mud')).error).toContain('다시 들은 뒤')
+  // 조금만 깎인 상태로 돌려 두면 다시 들어도 같은 자리가 가장 세다
+  sim.set('/ch/01/eq/3/g', -1)
+  await start([1])
+  await finished()
   // 또 먹먹하다고 하면 새 칸을 쓰지 않고 그 칸을 더 줄인다
   expect((await pc.call('sweepCard', 1, 'mud')).error).toBeUndefined()
   const again = pc.seen.chat.items.at(-1)!.proposal!.options[0].items
   expect(again).toEqual([
-    { address: '/ch/01/eq/3/g', from: expect.closeTo(-3, 0), to: expect.closeTo(-6, 0) },
+    { address: '/ch/01/eq/3/g', from: expect.closeTo(-1, 0), to: expect.closeTo(-4, 0) },
   ])
 
   await start([2])
