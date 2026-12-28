@@ -211,8 +211,9 @@ function settings(c: Context, id: string, sends: boolean) {
   const out: Values = {}
   for (const [address, v] of Object.entries(c.values)) {
     const kind = kindOf(address)
-    // 팬은 제안할 수 없으므로 알려 주지 않는다
-    if (!address.startsWith(`/${id}/`) || !kind || kind === 'pan') continue
+    // 제안할 수 없는 것은 알려 주지 않는다. 믹서에 적힌 이름은 아래에서 따로 넣는다
+    if (!address.startsWith(`/${id}/`) || !kind || ['pan', 'copyOnly', 'name'].includes(kind))
+      continue
     if (!sends && /\/mix\/\d\d\//.test(address)) continue
     out[address] = round(v)
   }
@@ -220,21 +221,16 @@ function settings(c: Context, id: string, sends: boolean) {
     const h = headampOf(c.values, Number(id.slice(3)))
     if (h !== undefined) out[`${headamp(h)}/gain`] = round(c.values[`${headamp(h)}/gain`])
   }
+  const name = `/${id}/config/name`
+  if (!c.hideNames && name in c.real) out[name] = c.real[name]
   return out
 }
 /** 소리가 끊기거나 안 나가는 이유가 되지만 이 프로그램으로는 못 바꾸는 것 */
-const fixed = (c: Context, id: string) => {
-  const say = (leaf: string) => (c.values[`/${id}/${leaf}`] === false ? '꺼짐' : '켜짐')
-  return {
-    '잡음 막기(게이트)':
-      say('gate/on') +
-      (c.values[`/${id}/gate/on`]
-        ? `, 기준 ${round(c.values[`/${id}/gate/thr`])} dB(이보다 작은 소리는 줄어듦)`
-        : ''),
-    '소리 눌러 주기(컴프레서)': say('dyn/on'),
-    '메인으로 보내기': say('mix/st'),
-  }
-}
+const fixed = (c: Context, id: string) => ({
+  '게이트 방식': c.values[`/${id}/gate/mode`],
+  '컴프레서 방식': c.values[`/${id}/dyn/mode`],
+  '메인으로 보내기': c.values[`/${id}/mix/st`] === false ? '꺼짐' : '켜짐',
+})
 export const dcasOf = (values: Values, id: string) => {
   const bits = Number(values[`/${id}/grp/dca`] ?? 0)
   return [1, 2, 3, 4, 5, 6, 7, 8].filter((d) => (bits >> (d - 1)) & 1).map((d) => `dca/${d}`)
@@ -262,6 +258,7 @@ const str = (description: string) => ({ type: 'string', description })
 
 export type Draft = Pick<ProposalOption, 'title' | 'reason' | 'effect'> & {
   items: { address: string; value: Value }[]
+  copy?: true
 }
 /** 짝지은 버스의 페이더와 뮤트는 믹서가 같이 움직이므로 카드에도 둘 다 넣는다. 서로 다른 값이면 먼저 적은 쪽을 따른다 */
 function withPairs(values: Values, items: Draft['items']): Draft['items'] {
@@ -296,12 +293,41 @@ function unheard(values: Values, items: Moves): string | undefined {
       return '그 버스로 보내기가 꺼져 있어 올려도 들리지 않습니다.'
     if (/\/eq\/\d\//.test(address) && next[`${strip}/eq/on`] === false)
       return '이 채널의 음색(EQ)이 꺼져 있어 바꿔도 들리지 않습니다.'
+    const unit = leaf?.match(/^(gate|dyn)\/(?!on$)/)?.[1]
+    if (unit && next[`/ch/${ch}/${unit}/on`] === false)
+      return `${unit === 'gate' ? '게이트' : '컴프레서'}가 꺼져 있어 바꿔도 들리지 않습니다.`
     if (leaf === 'preamp/hpf' && next[`/ch/${ch}/preamp/hpon`] === false)
       return '저음 잘라내기가 꺼져 있어 바꿔도 들리지 않습니다.'
   }
 }
-/** 게인·트림·페이더·DCA 를 저마다 한도까지 움직이면 한 채널에서는 몇 배가 된다. 가장 많이 겹친 dB */
-function stacked(values: Values, items: Moves): number {
+/** 말소리 크기와 게이트 기준 사이에 두는 여유 */
+const GATE_ROOM = 10
+/** 게이트가 말소리까지 막게 되는 제안인지. 소리가 없으면 알 수 없어 한도(rules)만 본다 */
+function chokes(c: Context, items: Moves): string | undefined {
+  const next: Values = { ...c.values, ...Object.fromEntries(items.map((i) => [i.address, i.to])) }
+  for (const { address, from, to } of items) {
+    const [, id] = address.match(/^\/(ch\/\d\d)\/gate\/(?:on|thr)$/) ?? []
+    if (!id || !next[`/${id}/gate/on`] || +to < +from) continue
+    const s = c.analysis.summary(meterId(id), HEARD_MS)
+    const most = s && !s.noSignal && Math.floor(s.average) - GATE_ROOM
+    if (typeof most === 'number' && +next[`/${id}/gate/thr`] > most)
+      return `게이트 기준이 지금 소리(평균 ${Math.round(s!.average)} dB)와 너무 가까워 말까지 끊깁니다. ${most} dB보다 낮게 정하세요.`
+  }
+}
+const HEARD_MS = 30_000
+/** 소리가 없을 때 짐작하는 최대 크기. 라인 체크의 목표와 같다 */
+const USUAL_PEAK = -14
+/** 컴프레서를 지나며 커지는 양(dB, 눌리면 음수). 가장 큰 소리에서 어림한다 */
+function squeezed(values: Values, id: string, peak: number): number {
+  const at = `/${id}/dyn`
+  if (!values[`${at}/on`]) return 0
+  const over = Math.max(0, peak - Number(values[`${at}/thr`]))
+  return Number(values[`${at}/mgain`]) - over * (1 - 1 / Number(values[`${at}/ratio`]))
+}
+/** 게인·트림·페이더·DCA·컴프레서를 저마다 한도까지 움직이면 한 채널에서는 몇 배가 된다. 가장 많이 겹친 dB */
+function stacked(c: Context, items: Moves): number {
+  const { values } = c
+  const next: Values = { ...values, ...Object.fromEntries(items.map((i) => [i.address, i.to])) }
   const move = (address: string) => {
     const i = items.find((x) => x.address === address)
     if (!i) return 0
@@ -318,20 +344,24 @@ function stacked(values: Values, items: Moves): number {
       move(`/${id}/mix/fader`),
       ...dcasOf(values, id).map((d) => move(`/${d}/fader`)),
     ].filter(Boolean)
+    const s = c.analysis.summary(meterId(id), HEARD_MS)
+    const peak = s && !s.noSignal ? s.peak : USUAL_PEAK
+    const comp = squeezed(next, id, peak) - squeezed(values, id, peak)
     // 하나뿐이면 그 항목의 한도로 이미 보았다
-    return moves.length > 1 ? Math.abs(moves.reduce((a, b) => a + b)) : 0
+    return moves.length > 1 || comp ? Math.abs(moves.reduce((a, b) => a + b, comp)) : 0
   })
   return Math.max(...sums)
 }
 /** 안전 규칙을 통과하면 카드 한 장, 걸리면 이유(rule 은 주소로 적은 AI 용) */
 export async function makeOption(
   c: Context,
-  { title, reason, effect, items }: Draft,
+  { title, reason, effect, items, copy }: Draft,
 ): Promise<ProposalOption | { refused: string; rule?: string }> {
   const r = await c.engine.review({
     who: c.who,
     source: 'proposal',
     items: withPairs(c.values, items),
+    copy,
   })
   if (!r.ok) return { refused: r.text, rule: r.rule }
   if (!r.items.length) return { refused: '이미 그 값이라 바뀌는 것이 없습니다.' }
@@ -347,10 +377,13 @@ export async function makeOption(
     return { refused: why, rule: `${address}: ${why}` }
   }
   const moves = r.items.map((x) => ({ address: x.address, from: x.before, to: x.after }))
+  if (copy) return { title, reason, effect, items: moves, caution: true, canHalve: false, copy }
+  const choked = chokes(c, moves)
+  if (choked) return { refused: choked }
   const off = unheard(c.values, moves)
   if (off) return { refused: off, rule: `${off} 켜는 항목을 같은 제안에 함께 넣으세요.` }
   const most = c.engine.once('fader')
-  const sum = stacked(c.values, moves)
+  const sum = stacked(c, moves)
   if (sum > most + 0.3)
     return {
       refused: `한 채널의 소리가 모두 더해 ${round(sum)} dB 바뀝니다. 한 번에 ${most} dB까지만 됩니다.`,
@@ -384,6 +417,14 @@ function mistaken(values: Values, title: string, items: ProposalOption['items'])
   }
 }
 
+const COPY_MAX = 8
+/** 베낄 수 있는 묶음 */
+const PARTS: Record<string, RegExp> = {
+  eq: /^eq\//,
+  lowcut: /^preamp\/hp/,
+  gate: /^gate\//,
+  comp: /^dyn\//,
+}
 export const TOOLS: Tool[] = [
   {
     name: 'get_overview',
@@ -484,9 +525,10 @@ export const TOOLS: Tool[] = [
           undone: e.undone,
           changes: e.items
             .slice(0, 8)
-            .map(
-              (i) =>
-                `${label(c.values, i.address)} (${i.address}): ${valueText(i.address, i.before)} → ${valueText(i.address, i.after)}`,
+            .map((i) =>
+              c.hideNames && kindOf(i.address) === 'name'
+                ? `${label(c.values, i.address)} (${i.address}): 바꿈`
+                : `${label(c.values, i.address)} (${i.address}): ${valueText(i.address, i.before)} → ${valueText(i.address, i.after)}`,
             ),
         })),
       ),
@@ -545,7 +587,8 @@ export const TOOLS: Tool[] = [
               effect: str('적용하면 어떻게 들릴지 한 문장'),
               changes: {
                 type: 'array',
-                description: '바꿀 항목 1–4개',
+                description:
+                  '바꿀 항목. 서로 다른 항목은 4가지까지이고, 같은 항목은 여러 채널에 하나씩 적는다(예배 모드에서는 모두 합쳐 4개까지)',
                 items: object(
                   {
                     address: str('get_channels 가 알려 준 주소'),
@@ -573,7 +616,12 @@ export const TOOLS: Tool[] = [
         const effect = text(o.effect)
         const items = list(o.changes)
           .map(record)
-          .map((x) => ({ address: text(x.address), value: toValue(x.value) as Value }))
+          .map((x) => {
+            const address = text(x.address)
+            // 이름은 「1」이나 「true」여도 글자다
+            const name = kindOf(address) === 'name'
+            return { address, value: (name ? text(x.value) : toValue(x.value)) as Value }
+          })
         if (!title || !reason || !effect || !items.length) {
           wrong.push(`${i + 1}번: title, reason, effect, changes 를 모두 채워 주세요.`)
           continue
@@ -589,6 +637,64 @@ export const TOOLS: Tool[] = [
       return wrong.length
         ? { text: wrong.join('\n'), error: true }
         : { proposal: { options, status: 'open' } }
+    },
+  },
+  {
+    name: 'propose_copy',
+    description:
+      '한 채널의 음색(EQ)·저음 잘라내기·게이트·컴프레서 설정을 다른 채널에 그대로 베끼는 제안 카드를 만든다. 게인·페이더·모니터·이름은 베끼지 않는다. 예배 모드에서는 못 쓴다. 부르면 이번 답은 여기서 끝난다.',
+    schema: object(
+      {
+        from: str('베낄 채널. 예: ch/04'),
+        to: {
+          type: 'array',
+          items: { type: 'string' },
+          description: `바꿀 채널 1–${COPY_MAX}개. 예: ["ch/05", "ch/06"]`,
+        },
+        parts: {
+          type: 'array',
+          items: { type: 'string', enum: Object.keys(PARTS) },
+          description: '베낄 것. 말하지 않았으면 모두',
+        },
+        title: str('쉬운 말 제목. 예: 보컬 1번 음색을 보컬 2번에 그대로'),
+        reason: str('왜 이렇게 하는지 한두 문장'),
+        effect: str('적용하면 어떻게 들릴지 한 문장'),
+      },
+      ['from', 'to', 'parts', 'title', 'reason', 'effect'],
+    ),
+    async run(input, c) {
+      const from = text(input.from)
+      const to = [...new Set(list(input.to).map((x) => text(x)))]
+      const parts = list(input.parts).flatMap((p) => PARTS[text(p)] ?? [])
+      const [title, reason, effect] = [
+        text(input.title, 120),
+        text(input.reason),
+        text(input.effect),
+      ]
+      const isChannel = (id: string) => id.startsWith('ch/') && STRIPS.includes(id)
+      if (
+        ![from, ...to].every(isChannel) ||
+        to.includes(from) ||
+        !to.length ||
+        to.length > COPY_MAX
+      )
+        return { text: `from 과 다른 채널을 to 에 1–${COPY_MAX}개 적어 주세요.`, error: true }
+      if (!parts.length || !title || !reason || !effect)
+        return { text: 'parts, title, reason, effect 를 모두 채워 주세요.', error: true }
+      const wanted = Object.entries(c.real).flatMap(([a, value]) => {
+        const leaf = a.startsWith(`/${from}/`) ? a.slice(from.length + 2) : ''
+        return leaf && kindOf(a) && parts.some((p) => p.test(leaf)) ? [{ leaf, value }] : []
+      })
+      // 덕킹은 어느 채널을 듣고 줄이는지까지 맞아야 해서 값만 베끼면 엉뚱하게 움직인다
+      if (wanted.some((w) => w.value === 'DUCK'))
+        return { text: '이 채널의 게이트는 덕킹으로 쓰고 있어 베낄 수 없습니다.', error: true }
+      const items = to.flatMap((id) =>
+        wanted.map(({ leaf, value }) => ({ address: `/${id}/${leaf}`, value })),
+      )
+      const r = await makeOption(c, { title, reason, effect, items, copy: true })
+      return 'refused' in r
+        ? { text: r.rule ?? r.refused, error: true }
+        : { proposal: { options: [r], status: 'open' } }
     },
   },
 ]
@@ -607,8 +713,17 @@ export const FELT: Record<Felt, string> = {
   same: '그대로라고 함',
   worse: '더 나빠졌다고 함',
 }
+const MOVES_MAX = 12
+/** 이름은 가리기로 했을 수 있어 바꿨다는 것만 적는다 */
 export const movesText = (items: ProposalOption['items']) =>
-  items.map((x) => `${x.address} ${round(x.from)} → ${round(x.to)}`).join(', ')
+  items
+    .slice(0, MOVES_MAX)
+    .map((x) =>
+      kindOf(x.address) === 'name'
+        ? `${x.address} 바꿈`
+        : `${x.address} ${round(x.from)} → ${round(x.to)}`,
+    )
+    .join(', ') + (items.length > MOVES_MAX ? ` 외 ${items.length - MOVES_MAX}개` : '')
 /** 대화 기록에 남길 제안 한 줄 */
 export function proposalText(p: Proposal): string {
   const status = {

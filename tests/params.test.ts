@@ -66,7 +66,8 @@ test('모든 주소: 쓴 값이 글자와 알림에서 같은 값으로 돌아�
     const raw = kind.osc === 's' ? '이름' : kind.osc === 'i' ? 1 : 0.5
     const value = kind.fromOsc(raw)
     const again = p.writeLeaf(address, value).v as number
-    if (kind.osc === 'f') expect(again, address).toBeCloseTo(0.5, 1)
+    // 가장 거친 것은 6칸(컴프레서의 니)이다
+    if (kind.osc === 'f') expect(Math.abs(again - 0.5), address).toBeLessThanOrEqual(0.1 + 1e-9)
     else expect(again, address).toBe(raw)
     // 글자로 적으면 반올림되지만, 다시 적으면 같은 글자여야 한다
     if (kind.osc !== 's')
@@ -114,4 +115,27 @@ test('헤드앰프: 라우팅에 따라 본체·스테이지박스·사용자 �
     'AUX 출력 1',
     '',
   ])
+})
+
+test('게이트와 컴프레서 줄을 읽고, 같은 눈금으로 되쓴다', () => {
+  const gate = read('/ch/01/gate ON GATE -61.0 20.0 4 50.2  258 0')
+  expect(gate).toMatchObject({
+    '/ch/01/gate/thr': -61,
+    '/ch/01/gate/range': 20,
+    '/ch/01/gate/attack': 4,
+    '/ch/01/gate/release': 258,
+  })
+  const dyn = read('/ch/01/dyn ON COMP PEAK LOG -32.5 2.5 3 1.50 6 10.0  151 POST 0 100 OFF')
+  expect(dyn).toMatchObject({
+    '/ch/01/dyn/thr': -32.5,
+    '/ch/01/dyn/ratio': 2.5,
+    '/ch/01/dyn/knee': 3,
+    '/ch/01/dyn/mgain': 1.5,
+    '/ch/01/dyn/release': 151,
+  })
+  // 글자로 읽은 값이 눈금에 맞춘 값과 같아 보여야 범위와 눈금 수가 맞는 것이다
+  for (const [a, v] of Object.entries({ ...gate, ...dyn }))
+    expect(p.looksSame(a, p.normalize(a, v)!, v), a).toBe(true)
+  expect(p.normalize('/ch/01/dyn/ratio', 3.4)).toBe(3)
+  expect(p.writeLeaf('/ch/01/dyn/ratio', 100)).toEqual({ t: 'i', v: 11 })
 })

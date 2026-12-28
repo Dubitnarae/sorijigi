@@ -49,6 +49,9 @@ function initialValues() {
     else if (/\/eq\/\d\/f$/.test(address))
       put(address, [125, 500, 2000, 8000, 4000, 12000][Number(address.at(-3)) - 1])
     else if (/\/headamp\/\d+\/gain$/.test(address)) put(address, 25)
+    else if (/\/dyn\/ratio$/.test(address)) put(address, 3)
+    else if (/\/dyn\/thr$/.test(address)) put(address, 0)
+    else if (/\/gate\/mode$/.test(address)) put(address, 'GATE')
   }
   for (let c = 1; c <= 32; c++) {
     put(`/ch/${two(c)}/config/source`, c)

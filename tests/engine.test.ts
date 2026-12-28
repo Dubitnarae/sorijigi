@@ -209,7 +209,7 @@ test('그사이 다른 곳에서 바뀌었으면 덮어쓰기 전에 묻는다',
   expect(sim.get(FADER)).toBeCloseTo(0, 1)
 })
 
-test('AI 제안은 4개까지이고, 카드를 만든 뒤 값이 바뀌었으면 확인으로도 덮어쓸 수 없다', async () => {
+test('예배 모드의 AI 제안은 4개까지이고, 카드를 만든 뒤 값이 바뀌었으면 확인으로도 덮어쓸 수 없다', async () => {
   const propose = (items: { address: string; value: Value }[], from = 0) =>
     engine.apply({
       who: admin,
@@ -220,7 +220,9 @@ test('AI 제안은 4개까지이고, 카드를 만든 뒤 값이 바뀌었으면
     })
   expect(await propose([{ address: FADER, value: 2 }], -5)).toMatchObject({ ok: false, need: 'no' })
   const five = [1, 2, 3, 5, 6].map((n) => ({ address: `/ch/0${n}/mix/fader`, value: -1 }))
+  engine.service = true
   expect(await propose(five)).toMatchObject({ ok: false, need: 'no' })
+  engine.service = false
   expect(sim.writes).toEqual([])
   expect((await propose([{ address: FADER, value: 2 }])).ok).toBe(true)
 })

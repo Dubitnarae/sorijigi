@@ -88,8 +88,14 @@ function checkSlots(slots: Slot[]): Slot[] {
 type SavedPreset = Omit<Preset, 'id'> & { data: Values }
 const scopeOf = (address: string): Scope => {
   if (/^\/ch\/\d\d\/mix\/\d\d\//.test(address)) return 'monitor'
-  const tone = ['gain', 'eqGain', 'eqShape', 'hpf', 'hpon']
-  return tone.includes(kindOf(address)!) ? 'tone' : 'mix'
+  const kind = kindOf(address)!
+  // 이름과 색은 「전체」에만 담는다
+  if (kind === 'name' || kind === 'color') return 'all'
+  const tone = [
+    ...['gain', 'eqGain', 'eqShape', 'hpf', 'hpon', 'gateOn', 'gateThr', 'gateShape'],
+    ...['dynOn', 'dynThr', 'dynShape', 'makeup', 'copyOnly'],
+  ]
+  return tone.includes(kind) ? 'tone' : 'mix'
 }
 function checkPreset(p: SavedPreset): SavedPreset {
   const name = String(p?.name ?? '')

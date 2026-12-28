@@ -90,6 +90,19 @@ const freq = num(
 const eqType = enumOf(
   'LCut LShv PEQ VEQ HShv HCut BU6 BU12 BS12 LR12 BU18 BU24 BS24 LR24'.split(' '),
 )
+const RATIOS = [1.1, 1.3, 1.5, 2, 2.5, 3, 4, 5, 7, 10, 20, 100]
+/** 정해진 비율만 있어 가장 가까운 것으로 맞춘다 */
+const ratio: Kind = {
+  osc: 'i',
+  parse: Number,
+  format: (v) => (v as number).toFixed((v as number) < 10 ? 1 : 0),
+  fromOsc: (a) => RATIOS[a as number] ?? NaN,
+  toOsc: (v) =>
+    RATIOS.reduce((best, r, i) => {
+      const off = (x: number) => Math.abs(x - (v as number))
+      return off(r) < off(RATIOS[best]) ? i : best
+    }, 0),
+}
 const color = enumOf('OFF RD GN YE BL MG CY WH OFFi RDi GNi YEi BLi MGi CYi WHi'.split(' '))
 const block8 = (name: string, count: number) =>
   Array.from({ length: count }, (_, i) => `${name}${i * 8 + 1}-${i * 8 + 8}`)
@@ -118,6 +131,12 @@ const eqBand: Leaf[] = [
   ['q', num(x.eqQ, (v) => v.toFixed(1))],
 ]
 const on: Leaf[] = [['on', onOff]]
+const whole = (v: number) => v.toFixed(0)
+const times: Leaf[] = [
+  ['attack', num(x.attack, whole)],
+  ['hold', num(x.hold, (v) => v.toFixed(v < 10 ? 2 : 1))],
+  ['release', num(x.release, whole)],
+]
 /** 그 줄에 끼운 장치. 하울링을 잡는 그래픽 EQ 가 여기에 걸려 있을 수 있다 */
 const insert: Leaf[] = [
   ...on,
@@ -184,8 +203,22 @@ for (const c of range(32)) {
     ...on,
     ['mode', enumOf(['EXP2', 'EXP3', 'EXP4', 'GATE', 'DUCK'])],
     ['thr', num(x.gateThr, signed(1))],
+    ['range', num(x.gateRange, (v) => v.toFixed(1))],
+    ...times,
   ])
   strip(at, 4, 16, fullMix)
+  // 버스와 메인의 컴프레서는 켜짐만 본다(strip)
+  table.set(`${at}/dyn`, [
+    ...on,
+    ['mode', enumOf(['COMP', 'EXP'])],
+    ['det', enumOf(['PEAK', 'RMS'])],
+    ['env', enumOf(['LIN', 'LOG'])],
+    ['thr', num(x.dynThr, (v) => v.toFixed(1))],
+    ['ratio', ratio],
+    ['knee', num(x.knee, whole)],
+    ['mgain', num(x.makeup, (v) => v.toFixed(2))],
+    ...times,
+  ])
 }
 for (const b of range(16)) {
   table.set(`bus/${two(b)}/config`, config)

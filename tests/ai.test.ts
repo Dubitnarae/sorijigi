@@ -203,7 +203,13 @@ test('안전 규칙에 걸리면 이유를 AI에게 돌려주고, 고친 카드�
     [[{ address: '/headamp/000/phantom', value: 'false' }], 'AI 제안'],
     [[{ address: '/config/routing/IN/1-8', value: 'A1-8' }], '바꿀 수 없는'],
     [[{ address: '/ch/20/mix/fader', value: '2' }], '들어오는 소리가 없는'],
-    [[1, 2, 3, 4, 5].map((n) => ({ address: `/ch/0${n}/mix/fader`, value: '-1' })), '4개'],
+    [
+      ['mix/fader', 'preamp/trim', 'eq/1/g', 'eq/2/g', 'eq/3/g'].map((leaf) => ({
+        address: `/ch/04/${leaf}`,
+        value: '-1',
+      })),
+      '4가지',
+    ],
     [[{ address: VOCAL, value: '0' }], '이미 그 값'],
     ['엉뚱한 글', 'changes'],
   ]
@@ -292,7 +298,7 @@ test('게이트·압축·메인 보내기를 참고로 알려 주고, 6시간 �
       : { text: '봤습니다.' }
   await use()
   await ask('설교 말끝이 잘려요')
-  expect(ai.requests[1].results[0]).toMatch(/게이트[^,]*켜짐/)
+  expect(ai.requests[1].results[0]).toContain('"/ch/01/gate/on":true')
   expect(JSON.stringify(ai.requests[0])).toContain('메인 보내기 꺼짐')
 
   brain = () => ({ text: '네.' })
@@ -799,7 +805,7 @@ test('꽂힌 구멍·끼운 장치·마이크 전원·게이트 기준을 알려
   expect(state).toMatch(/ch\/01 \| 설교 \| 본체 입력 1 \| 마이크 전원\(48V\) 켜짐/)
   expect(state).toMatch(/bus\/03 \| 무대 \| 출력 3/)
   expect(state).toContain('출력 7·출력 8')
-  expect(ai.requests[1].results[0]).toContain('기준 -60 dB')
+  expect(ai.requests[1].results[0]).toContain('"/ch/17/gate/thr":-60')
 })
 
 test('기다리는 동안 무엇을 하는지 알리고, 끝나면 지운다', async () => {
@@ -829,5 +835,187 @@ test('AI 도구에는 읽기와 제안만 있다', () => {
   expect(TOOLS.map((t) => t.name).filter((n) => !n.startsWith('get_'))).toEqual([
     'ask_user_choice',
     'propose_changes',
+    'propose_copy',
   ])
 })
+
+const pick = (n: number, more: object): Say => ({
+  calls: [
+    {
+      name: 'propose_changes',
+      input: { options: [{ title: `카드 ${n}`, reason: '이유', effect: '효과', ...more }] },
+    },
+  ],
+})
+/** 카드 하나를 만들게 하고, 돌려보낸 이유나 카드를 돌려준다 */
+const tryCard = async (changes: object[]) => {
+  let first = true
+  brain = () => {
+    if (!first) return { text: '그만' }
+    first = false
+    return pick(1, { changes })
+  }
+  const item = await ask('해 줘')
+  return { card: item.proposal, why: String(ai.requests.at(-1)!.results[0] ?? '') }
+}
+const say = (address: string, value: string | number | boolean) => ({
+  address,
+  value: String(value),
+})
+
+test('게이트와 컴프레서를 켜는 카드를 적용하고 되돌린다', async () => {
+  await use()
+  const gate = [
+    say('/ch/01/gate/on', true),
+    say('/ch/01/gate/thr', -50),
+    say('/ch/01/gate/range', 15),
+  ]
+  // 말소리(-20쯤)에 바싹 붙거나 한도를 넘는 기준은 돌려보낸다
+  expect((await tryCard([gate[0], say('/ch/01/gate/thr', -30)])).why).toContain('-40 dB')
+  sim.scene = 'buried' // 3–6번이 -38
+  await new Promise((r) => setTimeout(r, 300))
+  // 켜지 않고 기준만 바꾸면 소용없다
+  expect((await tryCard([say('/ch/01/dyn/thr', -20)])).why).toContain('컴프레서가 꺼져')
+  // 많이 누르는 것은 나눠서 한다
+  const squash = [
+    say('/ch/01/dyn/on', true),
+    say('/ch/01/dyn/thr', -40),
+    say('/ch/01/dyn/ratio', 5),
+  ]
+  expect((await tryCard(squash)).why).toContain('6 dB까지')
+
+  const { card } = await tryCard(gate)
+  expect(card!.options[0]).toMatchObject({ caution: false, canHalve: true })
+  expect((await call('applyProposal', last().id, 0, false)).value.ok).toBe(true)
+  expect(sim.get('/ch/01/gate/on')).toBe(true)
+  expect(sim.get('/ch/01/gate/range')).toBeCloseTo(15)
+  expect((await call('undo', last().proposal!.log)).value.ok).toBe(true)
+  expect(sim.get('/ch/01/gate/on')).toBe(false)
+
+  const soft = [
+    say('/ch/01/dyn/on', true),
+    say('/ch/01/dyn/thr', -25),
+    say('/ch/01/dyn/ratio', 2.6),
+  ]
+  expect((await tryCard(soft)).card).toBeTruthy()
+  expect((await call('applyProposal', last().id, 0, false)).value.ok).toBe(true)
+  expect(sim.get('/ch/01/dyn/ratio')).toBe(2.5) // 정해진 비율만 있다
+}, 15000)
+
+test('여러 채널을 한 카드로 바꾸고, 예배 모드에서는 막는다', async () => {
+  await use()
+  const cuts = [9, 10, 11, 12, 13, 14, 15, 16].map((n) =>
+    say(`/ch/${String(n).padStart(2, '0')}/preamp/hpon`, true),
+  )
+  const { card } = await tryCard(cuts)
+  expect(card!.options[0].items).toHaveLength(8)
+  expect((await call('applyProposal', last().id, 0, false)).value.ok).toBe(true)
+  expect(sim.get('/ch/16/preamp/hpon')).toBe(true)
+
+  // 모니터에 보컬들을 조금씩: 채널마다 지금 값이 다르다
+  for (const n of [3, 4, 5, 6]) sim.set(`/ch/0${n}/mix/01/level`, -10 - n)
+  for (const n of [3, 4, 5, 6, 7]) sim.set(`/ch/0${n}/mix/01/on`, true)
+  await new Promise((r) => setTimeout(r, 200))
+  const sends = await tryCard([3, 4, 5, 6].map((n) => say(`/ch/0${n}/mix/01/level`, -8 - n)))
+  expect(sends.card!.options[0].caution).toBe(true)
+  const asked = (await call('applyProposal', last().id, 0, false)).value
+  expect(asked).toMatchObject({ ok: false, need: 'confirm' })
+  expect(asked.text).toContain('3개 더')
+
+  const faders = [3, 4, 5, 6, 12].map((n) => say(`/ch/${String(n).padStart(2, '0')}/mix/fader`, 6))
+  expect((await tryCard(faders)).why).toContain('여러 개를 함께')
+  const kinds = ['mix/fader', 'preamp/trim', 'eq/1/g', 'eq/2/g', 'eq/3/g'].map((l) =>
+    say(`/ch/04/${l}`, -1),
+  )
+  expect((await tryCard(kinds)).why).toContain('4가지')
+  await call('setService', true)
+  expect((await tryCard(cuts)).why).toContain('예배 모드')
+}, 15000)
+
+test('다른 채널의 음색·게이트·컴프레서를 베끼고, 게인과 페이더는 그대로 둔다', async () => {
+  sim.set('/ch/04/eq/1/g', -9) // 한 번에 바꿀 수 있는 폭보다 크다
+  sim.set('/ch/04/dyn/on', true)
+  sim.set('/ch/04/dyn/det', 'RMS')
+  sim.set('/ch/04/dyn/thr', -30)
+  sim.set('/ch/04/preamp/hpf', 180)
+  sim.set('/ch/04/mix/fader', -20)
+  await new Promise((r) => setTimeout(r, 200))
+  await use()
+  const copy = (input: object): Say => ({
+    calls: [
+      {
+        name: 'propose_copy',
+        input: {
+          from: 'ch/04',
+          to: ['ch/05', 'ch/06'],
+          parts: ['eq', 'lowcut', 'gate', 'comp'],
+          title: '베끼기',
+          reason: '같은 마이크',
+          effect: '비슷해집니다',
+          ...input,
+        },
+      },
+    ],
+  })
+  brain = () => copy({})
+  const { proposal } = await ask('5, 6번을 4번이랑 똑같이')
+  expect(proposal!.options[0]).toMatchObject({ copy: true, caution: true, canHalve: false })
+  expect(sim.writes).toEqual([])
+  expect((await call('applyProposal', last().id, 0, false)).value.need).toBe('confirm')
+  expect((await call('applyProposal', last().id, 0, false, true)).value.ok).toBe(true)
+  for (const at of ['/ch/05', '/ch/06']) {
+    expect(sim.get(`${at}/eq/1/g`)).toBeCloseTo(-9)
+    expect(sim.get(`${at}/dyn/det`)).toBe('RMS')
+    expect(sim.get(`${at}/preamp/hpf`)).toBeCloseTo(180, -1)
+    expect(sim.get(`${at}/mix/fader`)).toBeCloseTo(0, 1)
+  }
+  expect((await call('undo', last().proposal!.log)).value.ok).toBe(true)
+  expect(sim.get('/ch/05/dyn/det')).toBe('PEAK')
+
+  for (const [input, why] of [
+    [{ to: ['ch/04'] }, 'from 과 다른'],
+    [{ to: ['bus/01'] }, 'from 과 다른'],
+    [{ parts: ['gain'] }, 'parts'],
+  ] as const) {
+    let first = true
+    brain = () => (first ? ((first = false), copy(input)) : { text: '그만' })
+    await ask('베껴 줘')
+    expect(ai.requests.at(-1)!.results[0]).toContain(why)
+  }
+}, 15000)
+
+test('믹서에 적힌 이름과 색을 바꾸고, 이름을 가리면 그 이름을 보내지 않는다', async () => {
+  await use()
+  expect((await tryCard([say('/ch/04/config/name', '한글이름')])).why).toContain('영문')
+  const { card } = await tryCard([say('/ch/04/config/name', '1'), say('/ch/04/config/color', 'RD')])
+  expect(card!.options[0].items[0]).toMatchObject({ from: '보컬 1', to: '1' })
+  expect((await call('applyProposal', last().id, 0, false)).value.ok).toBe(true)
+  expect(sim.get('/ch/04/config/name')).toBe('1')
+  expect(sim.get('/ch/04/config/color')).toBe('RD')
+  await call('saveOutcome', last().id, 'better')
+
+  await use('claude', { hideNames: true })
+  sim.set('/ch/05/config/name', 'HONGGIL')
+  await new Promise((r) => setTimeout(r, 200))
+  await tryCard([say('/ch/05/config/name', 'SECRET')])
+  expect(last().proposal!.options[0].items[0]).toMatchObject({ from: 'HONGGIL', to: 'SECRET' })
+  await call('applyProposal', last().id, 0, false)
+  await call('newChat')
+  brain = (() => {
+    let first = true
+    return () => {
+      if (!first) return { text: '네' }
+      first = false
+      return {
+        calls: [
+          { name: 'get_recent_changes', input: {} },
+          { name: 'get_channels', input: { find: ['ch/05'] } },
+        ],
+      }
+    }
+  })()
+  await ask('방금 뭐 바꿨어요?')
+  const sent = JSON.stringify(ai.requests.at(-1)!.body)
+  expect(sent).toContain('믹서에 적힌 이름')
+  for (const name of ['SECRET', '보컬 1 →', 'HONGGIL']) expect(sent).not.toContain(name)
+}, 15000)

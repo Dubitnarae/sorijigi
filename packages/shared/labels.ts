@@ -35,6 +35,27 @@ const FIXED: Record<string, string> = {
   'preamp/hpon': '저음 잘라내기(하이패스 필터)',
   'preamp/hpf': '저음 잘라내기 주파수',
   'eq/on': '음색 조절(EQ)',
+  'preamp/hpslope': '저음 잘라내기 기울기',
+  'gate/on': '잡음 막기(게이트)',
+  'gate/mode': '게이트 방식',
+  'gate/thr': '게이트 기준',
+  'gate/range': '게이트가 줄이는 양',
+  'gate/attack': '게이트 열리는 시간',
+  'gate/hold': '게이트 열려 있는 시간',
+  'gate/release': '게이트 닫히는 시간',
+  'dyn/on': '소리 눌러 주기(컴프레서)',
+  'dyn/mode': '컴프레서 방식',
+  'dyn/det': '컴프레서 재는 법',
+  'dyn/env': '컴프레서 곡선',
+  'dyn/thr': '컴프레서 기준',
+  'dyn/ratio': '컴프레서 비율',
+  'dyn/knee': '컴프레서 부드러움(니)',
+  'dyn/mgain': '컴프레서 뒤에 키우는 양(메이크업)',
+  'dyn/attack': '컴프레서 누르는 시간',
+  'dyn/hold': '컴프레서 누르고 있는 시간',
+  'dyn/release': '컴프레서 풀리는 시간',
+  'config/name': '믹서에 적힌 이름',
+  'config/color': '색',
 }
 
 export function label(values: Values, address: string): string {
@@ -61,11 +82,28 @@ export function label(values: Values, address: string): string {
   return `${name} ${rest}`
 }
 
+const COLORS: Record<string, string> = {
+  OFF: '없음',
+  RD: '빨강',
+  GN: '초록',
+  YE: '노랑',
+  BL: '파랑',
+  MG: '분홍',
+  CY: '하늘',
+  WH: '흰색',
+}
 export function valueText(address: string, v: Value): string {
   if (/^\/config\/mute\//.test(address)) return v ? '뮤트' : '뮤트 해제'
   if (/(^\/dca\/\d|\/mix)\/on$/.test(address)) return v ? '켜짐' : '뮤트'
   if (typeof v === 'boolean') return v ? '켜짐' : '꺼짐'
-  if (typeof v === 'string') return v
+  if (address.endsWith('/config/color')) {
+    const name = String(v)
+    return `${COLORS[name.replace('i', '')] ?? name}${name.endsWith('i') ? '(반전)' : ''}`
+  }
+  if (typeof v === 'string') return v || '(비어 있음)'
+  if (/\/(gate\/(thr|range)|dyn\/(thr|mgain))$/.test(address)) return `${+v.toFixed(1)} dB`
+  if (/\/(attack|hold|release)$/.test(address)) return `${+v.toFixed(v < 10 ? 1 : 0)} ms`
+  if (address.endsWith('/ratio')) return `${v}:1`
   if (/\/(fader|level|gain|trim|g)$/.test(address)) return `${dbText(v)} dB`
   if (/\/(f|hpf)$/.test(address)) return hzText(v)
   if (address.endsWith('/pan'))
@@ -75,7 +113,7 @@ export function valueText(address: string, v: Value): string {
 
 /** 크기가 바뀌는 항목이면 어느 쪽으로 얼마나. 음수끼리는 어느 쪽이 큰지 알아보기 어렵다 */
 export function moveText(address: string, from: Value, to: Value): string {
-  if (!/\/(fader|level|gain|trim|g)$/.test(address)) return ''
+  if (!/\/(fader|level|gain|mgain|trim|g)$/.test(address)) return ''
   const by = (to as number) - (from as number)
   if (!by) return ''
   const amount =

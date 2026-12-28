@@ -642,6 +642,7 @@ export class Assistant {
           value: half ? halfway(i.address, i.from, i.to) : i.to,
         })),
         expected: new Map(o.items.map((i) => [i.address, i.from])),
+        copy: o.copy,
         confirmed,
       })
       if (r.ok) {

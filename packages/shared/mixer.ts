@@ -132,7 +132,7 @@ export type Snapshot = { id: number; at: number; reason: string }
 export const SCOPES = {
   all: '전체',
   mix: '페이더·뮤트·팬',
-  tone: '게인·음색(EQ)',
+  tone: '게인·음색(EQ)·게이트·컴프레서',
   monitor: '모니터로 보내는 양',
 }
 export type Scope = keyof typeof SCOPES
@@ -359,6 +359,8 @@ export type ProposalOption = {
   /** 적용할 때 한 번 더 확인하는 제안 */
   caution: boolean
   canHalve: boolean
+  /** 다른 채널의 설정을 그대로 베끼는 카드 */
+  copy?: true
 }
 /** expired: 카드가 뜬 뒤 같은 값이 다른 곳에서 바뀌어 다시 물어봐야 함 */
 export type Proposal = {

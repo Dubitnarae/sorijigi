@@ -104,6 +104,8 @@ function Members({ address }: { address: string }) {
   return who && <small className="dim">함께 바뀜: {who}</small>
 }
 
+/** 여러 채널을 바꾸는 카드에서 바로 보이는 줄 수 */
+const SHOWN = 8
 type OptionProps = {
   id: number
   n: number
@@ -127,6 +129,12 @@ function Option({ id, n, o, proposal, learn }: OptionProps) {
       )
   }
   const root = useRef<HTMLElement>(null)
+  const line = (i: ProposalOption['items'][number]) => (
+    <div key={i.address}>
+      <Change address={i.address} from={i.from} to={i.to} />
+      <Members address={i.address} />
+    </div>
+  )
   const skipped = proposal.chosen !== undefined && proposal.chosen !== n
   return (
     <section ref={root} className={`option ${open ? '' : 'closed'} ${skipped ? 'dim' : ''}`}>
@@ -134,12 +142,13 @@ function Option({ id, n, o, proposal, learn }: OptionProps) {
         {proposal.options.length > 1 && `${'ABC'[n]}. `}
         {o.title}
       </h4>
-      {o.items.map((i) => (
-        <div key={i.address}>
-          <Change address={i.address} from={i.from} to={i.to} />
-          <Members address={i.address} />
-        </div>
-      ))}
+      {o.items.slice(0, SHOWN).map(line)}
+      {o.items.length > SHOWN && (
+        <details>
+          <summary>나머지 {o.items.length - SHOWN}개 모두 보기</summary>
+          {o.items.slice(SHOWN).map(line)}
+        </details>
+      )}
       <p>{o.reason}</p>
       <p className="dim">적용하면: {o.effect}</p>
       <p className={o.caution ? 'warn' : 'dim'}>위험도: {o.caution ? '주의' : '낮음'}</p>

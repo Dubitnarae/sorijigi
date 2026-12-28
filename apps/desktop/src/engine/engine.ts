@@ -18,7 +18,7 @@ import {
 import type { Db } from '../db/db.ts'
 import type { X32Client } from '../mixer/client.ts'
 import { looksSame, normalize, ramp, same } from '../mixer/params.ts'
-import { check, kindOf, opens, type Verdict } from './rules.ts'
+import { check, kindOf, opens, QUIET_DB, type Verdict } from './rules.ts'
 
 const TOTAL_WINDOW_MS = 30_000
 const MERGE_MS = 2000 // 페이더를 끄는 동안의 변경은 기록 한 줄로 모은다
@@ -36,6 +36,8 @@ export type Request = {
   confirmed?: boolean
   /** 이 값일 때만 바꾼다(그사이 다른 곳에서 바뀌었는지 확인) */
   expected?: Map<string, Value>
+  /** 다른 채널의 설정을 그대로 베끼는 카드 */
+  copy?: boolean
   /** 이 기록을 되돌리는 변경 */
   undoes?: number
 }
@@ -127,8 +129,14 @@ export class ChangeEngine {
     }
     if (new Set(wanted.map((w) => w.address)).size !== wanted.length)
       return refuse('같은 항목이 두 번 들어 있습니다.')
-    if (req.source === 'proposal' && wanted.length > PROPOSAL_ITEMS)
-      return refuse(`한 제안에서는 ${PROPOSAL_ITEMS}개까지만 바꿀 수 있습니다.`)
+    if (req.source === 'proposal' && this.service && wanted.length > PROPOSAL_ITEMS)
+      return refuse(`예배 모드에서는 한 제안에 ${PROPOSAL_ITEMS}개까지만 바꿀 수 있습니다.`)
+    // 여러 채널을 한 번에 맞출 때도 사람이 카드를 읽고 알 수 있어야 한다
+    const leaves = new Set(wanted.map((w) => w.address.replace(/^(\/[a-z]+\/)\d+/, '$1')))
+    if (req.source === 'proposal' && !req.copy && leaves.size > PROPOSAL_ITEMS)
+      return refuse(
+        `한 제안에서는 서로 다른 항목을 ${PROPOSAL_ITEMS}가지까지만 바꿀 수 있습니다. 같은 항목은 여러 채널을 함께 바꿀 수 있습니다.`,
+      )
 
     // 화면에 보이는 값이 아니라 믹서의 지금 값을 기준으로 한다
     const now = await readAll(
@@ -136,6 +144,7 @@ export class ChangeEngine {
       wanted.map((w) => w.address),
     )
     let question = ''
+    let asks = 0
     for (const { address, to } of wanted) {
       const current = now.get(address)!
       const expected = req.expected?.get(address)
@@ -159,12 +168,25 @@ export class ChangeEngine {
             stripName(values, id),
           )
         : []
+      if (v) asks++
       if (v)
         question ||= `${label(values, address)}: ${v.text}${who.length ? ` 켜지는 것: ${some(who)}` : ''}`
     }
     const items = wanted
       .map(({ address, to }) => ({ address, before: now.get(address)!, after: to }))
       .filter((i) => !same(i.address, i.before, i.after))
+    if (req.source === 'proposal') {
+      // 채널 여럿을 함께 올리면 묶음 페이더를 올린 것과 같다
+      const most = this.once('group')
+      const floor = (v: Value) => Math.max(v as number, QUIET_DB)
+      const rises = items
+        .filter((i) => kindOf(i.address) === 'fader')
+        .map((i) => floor(i.after) - floor(i.before))
+        .filter((by) => by > 0)
+      if (rises.length > PROPOSAL_ITEMS && Math.max(...rises) > most + 0.15)
+        return refuse(`채널 여러 개를 함께 올릴 때는 ${most} dB까지만 됩니다.`)
+    }
+    if (asks > 1) question += `\n확인할 것이 ${asks - 1}개 더 있습니다. 카드의 목록을 봐 주세요.`
     return { ok: true, client, items, question }
   }
 
@@ -212,7 +234,14 @@ export class ChangeEngine {
     return this.#deps.limits()[kind][this.service ? 1 : 0]
   }
 
-  verdict(req: Pick<Request, 'who' | 'source'>, address: string, to: Value, now: Value): Verdict {
+  verdict(
+    req: Pick<Request, 'who' | 'source' | 'copy'>,
+    address: string,
+    to: Value,
+    now: Value,
+  ): Verdict {
+    const unit = address.match(/^\/ch\/\d\d\/(?:gate|dyn)\//)?.[0]
+    const values = this.#deps.client()?.values
     return check({
       address,
       to,
@@ -227,6 +256,9 @@ export class ChangeEngine {
       clipping: this.#deps.isClipping(address),
       hot: req.source === 'proposal' && this.#deps.isHot(),
       silent: req.source === 'proposal' && this.#deps.isSilent(address),
+      idle: !!unit && values?.get(`${unit}on`) === false,
+      odd: !!unit && ['DUCK', 'EXP'].includes(String(values?.get(`${unit}mode`))),
+      copy: req.copy,
     })
   }
 
