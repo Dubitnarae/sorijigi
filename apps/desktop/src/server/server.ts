@@ -8,10 +8,12 @@ import nodePath, { extname } from 'node:path'
 import { WebSocketServer, type WebSocket } from 'ws'
 import {
   CONTACT_MAX,
+  ISSUES,
   headampUsers,
   HOLD_MS,
   NOTE_MAX,
   PC_NAME,
+  two,
   quickText,
   SCENES,
   slotId,
@@ -20,6 +22,7 @@ import {
   SUPPORT_NAME,
   SYMPTOMS,
   PLACES,
+  VOICES,
   type Alert,
   type Api,
   type ChangeResult,
@@ -55,8 +58,9 @@ import { Analysis } from '../state/analysis.ts'
 import { config } from '../state/config.ts'
 import { baseIn, gainsOnly, precheck } from '../state/precheck.ts'
 import { ServiceMode } from '../state/service.ts'
+import { Sweeper } from '../state/sweep.ts'
 import { summarize } from '../state/summary.ts'
-import { naming, TOOLS } from '../ai/tools.ts'
+import { naming, TOOLS, usedStrips } from '../ai/tools.ts'
 import type { Updater } from '../updater.ts'
 import type { Sim } from '../../../../tools/x32-sim/sim.ts'
 import { openIeum, type IeumPlace } from './ieum.ts'
@@ -126,6 +130,7 @@ const MIXES = new Set<keyof Api>([
   'loadPreset',
   'applyProposal',
   'runScene',
+  'startSweep',
 ])
 const LATE_BEATS = 3
 /** 화면이 저절로 부르거나 너무 잦아 기록하지 않는 기능. 변경은 변경 이력에 남는다 */
@@ -173,6 +178,8 @@ export type Options = {
   aiURL?: string
   /** 적용한 뒤 소리를 다시 재기까지. 시험에서만 줄인다 */
   recheckMs?: number
+  /** 채널 점검의 빠르기. 시험에서만 줄인다 */
+  sweepPace?: ConstructorParameters<typeof Sweeper>[0]['pace']
 }
 
 export async function startServer({
@@ -195,6 +202,7 @@ export async function startServer({
   ieum,
   aiURL,
   recheckMs,
+  sweepPace,
 }: Options) {
   let client: X32Client | undefined
   let newStatus: MixerStatus | undefined
@@ -258,6 +266,19 @@ export async function startServer({
     recheckMs,
     onChat: () => (newChat = true),
   })
+  const sweep = new Sweeper({
+    db,
+    engine,
+    client: () => client,
+    analysis: () => analysis,
+    voices: () =>
+      usedStrips(Object.fromEntries(client?.values ?? []), settings.strips(), false)
+        .filter((s) => VOICES.includes(s.kind))
+        .map((s) => Number(s.id.slice(3))),
+    log: log.add,
+    onChange: () => broadcast({ t: 'sweep', sweep: sweep.state }),
+    pace: sweepPace,
+  })
 
   const files = async (req: IncomingMessage, res: ServerResponse) => {
     try {
@@ -298,7 +319,7 @@ export async function startServer({
     if (t === 'support') return me.local
     return t === 'remote' || t === 'update'
       ? me.role === 'admin'
-      : me.role !== 'reporter' || !!me.support || !['chat', 'log', 'reports'].includes(t)
+      : me.role !== 'reporter' || !!me.support || !['chat', 'log', 'reports', 'sweep'].includes(t)
   }
   /** 사람이 적은 이름들. 이름을 보내지 않기로 한 원격 지원에서 글 속의 이름을 지울 때 쓴다 */
   const names = () => {
@@ -663,6 +684,7 @@ export async function startServer({
 
   function connect(host: string) {
     client?.close()
+    sweep.stop('다른 믹서에 연결해 멈췄습니다.')
     assistant.expireAll()
     newStatus = undefined
     newValues = {}
@@ -678,13 +700,14 @@ export async function startServer({
       }
       if (s.phase === 'offline') offlineSince = performance.now()
       newStatus = s
+      sweep.status(s)
       if (s.phase !== 'ready' || !first) return
       first = false
       engine.takeSnapshot('앱을 시작할 때', true)
     })
     analysis = new Analysis()
     client.on('meters', (frame) => {
-      analysis.add(frame)
+      if (!sweep.take(frame)) analysis.add(frame)
       newMeters = true
     })
     client.on('change', (v) => {
@@ -720,6 +743,7 @@ export async function startServer({
     slots: settings.slots,
     onChange(on, since) {
       log.add('service', { on })
+      if (on) sweep.stop('예배 모드가 켜져 멈췄습니다.')
       const at = Date.now()
       try {
         if (!on) saveHandover({ from: since, at, text: facts(since, at) })
@@ -987,6 +1011,15 @@ export async function startServer({
       )
       broadcast({ t: 'shared', shared: shared() })
     },
+    startSweep: (who, chs) => sweep.start(who, Array.isArray(chs) ? chs.map(Number) : undefined),
+    stopSweep: () => sweep.stop('사람이 멈췄습니다.'),
+    async sweepCard(who, ch, what) {
+      const found = Object.hasOwn(ISSUES, String(what))
+        ? sweep.state.results.find((r) => r.ch === ch)?.issues.find((f) => f.what === what)
+        : undefined
+      if (!found) throw new Error('점검 결과가 바뀌었습니다. 다시 골라 주세요.')
+      await assistant.suggest(who, `ch/${two(ch)}`, found)
+    },
     presets: () => settings.presets(),
     savePreset(who, name, scope) {
       adminOnly(who)
@@ -1014,6 +1047,7 @@ export async function startServer({
     setViewOnly(who, on) {
       adminOnly(who)
       engine.viewOnly = on === true
+      if (on === true) sweep.stop('보기만 하는 상태가 되어 멈췄습니다.')
       db.setSetting('viewOnly', engine.viewOnly ? 'on' : 'off')
       broadcast({ t: 'shared', shared: shared() })
     },
@@ -1239,6 +1273,7 @@ export async function startServer({
       fullState(),
       { t: 'shared', shared: shared() },
       { t: 'alerts', alerts },
+      { t: 'sweep', sweep: sweep.state },
       { t: 'chat', chat: assistant.chat() },
       { t: 'reports', reports },
       { t: 'remote', remote: remoteState() },
@@ -1450,6 +1485,7 @@ export async function startServer({
       clearInterval(pingTimer)
       closeRemote()
       stopSupport('프로그램을 끔')
+      sweep.close()
       assistant.close()
       client?.close()
       for (const ws of wss.clients) ws.terminate()

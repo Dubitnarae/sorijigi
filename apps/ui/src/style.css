@@ -1269,6 +1269,9 @@ output .by {
   font-weight: 700;
 }
 
+.sweep li {
+  margin-bottom: 16px;
+}
 .check.none {
   color: #a3a9b3;
 }

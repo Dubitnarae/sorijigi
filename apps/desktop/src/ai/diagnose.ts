@@ -1,19 +1,23 @@
 // AI 없이 하는 진단. 빠른 버튼의 증상을 미터와 믹서 값으로 살펴 안내나 제안 카드를 만든다.
 // 카드는 AI 제안과 똑같이 안전 규칙을 거치고, 사람이 눌러야 적용된다.
-import { dbText, some, stripName } from '../../../../packages/shared/labels.ts'
+import { dbText, hzText, some, stripName } from '../../../../packages/shared/labels.ts'
 import {
   busPair,
+  ISSUES,
   headamp,
   headampOf,
   membersOf,
   mutedBy,
   OFF_DB,
   two,
+  VOICES as MICS,
+  type Issue,
   type Limits,
   type Place,
   type ProposalOption,
   type Symptom,
   type Value,
+  type Values,
 } from '../../../../packages/shared/mixer.ts'
 import { GUARDED, GUARDED_GROUP, kindOf, QUIET_DB } from '../engine/rules.ts'
 import symptoms from './symptoms.json' with { type: 'json' }
@@ -23,7 +27,6 @@ export type Target = { id: string; label: string }
 export type Diagnosis = { text: string; options?: ProposalOption[]; targets?: Target[] }
 
 const SINGERS = ['보컬', '코러스']
-const MICS = ['설교', '사회', ...SINGERS]
 const BAND = '킥,스네어,탐,심벌,베이스,일렉 기타,어쿠스틱 기타,건반,악기,재생 음원'.split(',')
 const DRUMS = ['킥', '스네어', '탐', '심벌']
 const LOW_DB = -10
@@ -38,6 +41,120 @@ const FAR =
   '앞에서는 잘 들리고 뒤에서만 작다면 스피커 소리가 닿지 않는 것입니다. 키우면 앞만 시끄러워지니 스피커 방향을 먼저 봐 주세요.'
 const IDLE_MS = 30_000
 const RECENT_MS = 10 * 60_000
+
+const EQ_BANDS = [3, 2, 4, 1]
+/** 쓰지 않는 음색(EQ) 칸 */
+const emptyBand = (values: Values, id: string) =>
+  EQ_BANDS.find(
+    (b) =>
+      values[`/${id}/eq/${b}/type`] === 'PEQ' &&
+      Math.abs(Number(values[`/${id}/eq/${b}/g`] ?? 0)) < 0.5,
+  )
+/** 빈 칸에 그 음 하나만 바꾸는 항목. 넣을 곳이 없으면 undefined */
+function inEmptyBand(
+  values: Values,
+  id: string,
+  { hz, g, q }: { hz: number; g: number; q: number },
+): Draft['items'] | undefined {
+  const eq = `/${id}/eq`
+  const band = emptyBand(values, id)
+  const off = values[`${eq}/on`] === false
+  // 꺼진 EQ 를 켜면 남아 있던 다른 설정까지 들리므로, 모두 비어 있을 때만 켠다
+  if (!band || (off && EQ_BANDS.some((b) => Math.abs(Number(values[`${eq}/${b}/g`] ?? 0)) >= 0.5)))
+    return
+  return [
+    { address: `${eq}/${band}/f`, value: hz },
+    { address: `${eq}/${band}/q`, value: q },
+    { address: `${eq}/${band}/g`, value: g },
+    ...(off ? [{ address: `${eq}/on`, value: true }] : []),
+  ]
+}
+
+/** 빠른 버튼과 채널 점검에는 AI 가 없다 */
+const plain = (why: string) =>
+  why.includes(GUARDED_GROUP)
+    ? '보호된 채널이 묶여 있어 카드로 만들지 않습니다. 사람이 직접 눌러야 합니다.'
+    : why.includes(GUARDED)
+      ? '보호된 채널입니다. 관리자가 믹서 탭이나 믹서 본체에서 직접 조절해야 합니다.'
+      : why.includes('30초 동안')
+        ? `${why} 급하면 믹서 본체에서 조절하세요.`
+        : why
+
+const LOWCUT_HZ = 100
+/** 바라는 세기와 폭. 좁을수록(q 가 클수록) 다른 소리는 그대로다 */
+const TONES = {
+  howl: { by: -3, q: 8, effect: '목소리는 거의 그대로이고 울리는 음만 작아집니다.' },
+  mud: { by: -3, q: 1.5, effect: '먹먹함이 줄고 말이 조금 맑아집니다.' },
+  dull: { by: 2, q: 1.5, effect: '말이 조금 또렷해집니다. 삐 소리가 나면 바로 되돌려 주세요.' },
+  hiss: { by: -3, q: 3, effect: 'ㅅ·ㅊ 소리가 덜 날카로워집니다.' },
+}
+/** 한 음을 이보다 더 깎거나 올려도 낫지 않으면 마이크 쪽 문제다 */
+const TONE_MIN = -9
+const TONE_MAX = 4
+
+/** 채널 점검에서 찾은 것 하나를 카드로. 만들지 못하면 이유만 적는다 */
+export async function remedy(
+  c: Context,
+  limits: Limits,
+  id: string,
+  { what, hz }: Issue,
+): Promise<Diagnosis> {
+  const { values } = c
+  const { name: problem, todo } = ISSUES[what]
+  const name = stripName(values, id)
+  const make = async (draft: Draft): Promise<Diagnosis> => {
+    const r = await makeOption(c, draft)
+    return 'refused' in r ? { text: plain(r.refused) } : { text: todo, options: [r] }
+  }
+  if (what === 'rumble') {
+    const on = values[`/${id}/preamp/hpon`] === true
+    if (on && Number(values[`/${id}/preamp/hpf`]) >= LOWCUT_HZ)
+      return {
+        text: `${name}: 저음 잘라내기는 이미 켜져 있습니다. 마이크 거치대의 울림, 바람, 발소리를 확인해 주세요.`,
+      }
+    return make({
+      title: `${name}: ${LOWCUT_HZ} Hz 아래 잘라내기`,
+      reason: `${problem}: 목소리에 필요 없는 낮은 소리가 많이 들어옵니다.`,
+      effect: '웅웅거림이 줄고 목소리는 거의 그대로입니다.',
+      items: [
+        { address: `/${id}/preamp/hpf`, value: LOWCUT_HZ },
+        { address: `/${id}/preamp/hpon`, value: true },
+      ],
+    })
+  }
+  const { by, q, effect } = TONES[what]
+  const step = Math.sign(by) * Math.min(Math.abs(by), limits.eqGain[c.engine.service ? 1 : 0])
+  const num = (leaf: string) => Number(values[`/${id}/eq/${leaf}`] ?? 0)
+  // 전에 그 자리를 바꿔 두었으면 새 칸을 쓰지 않고 그 칸의 세기만 바꾼다
+  const used =
+    values[`/${id}/eq/on`] !== false &&
+    EQ_BANDS.find(
+      (b) =>
+        values[`/${id}/eq/${b}/type`] === 'PEQ' &&
+        Math.abs(num(`${b}/g`)) >= 0.5 &&
+        Math.abs(Math.log2(num(`${b}/f`) / hz)) <= 1 / 3 &&
+        // 좁게 줄일 것을 넓은 칸으로 줄이면 목소리까지 깎인다
+        (what !== 'howl' || num(`${b}/q`) >= 4),
+    )
+  const next = used ? num(`${used}/g`) + step : step
+  if (next < TONE_MIN || next > TONE_MAX)
+    return {
+      text: `${name}: ${hzText(hz)} 근처는 이미 많이 ${by < 0 ? '줄였습니다' : '올렸습니다'}. ${todo}`,
+    }
+  const items = used
+    ? [{ address: `/${id}/eq/${used}/g`, value: next }]
+    : inEmptyBand(values, id, { hz, g: step, q })
+  if (!items)
+    return {
+      text: `${name}: 음색(EQ) 칸이 모두 쓰이는 중이거나 꺼져 있어 카드로 만들지 않았습니다. 상세 탭의 음색에서 ${hzText(hz)} 근처를 직접 ${by < 0 ? '줄여' : '올려'} 주세요.`,
+    }
+  return make({
+    title: `${name}: ${hzText(hz)} 근처 조금 ${by < 0 ? '줄이기' : '올리기'}`,
+    reason: `${problem}: 이 마이크만 따로 들어 보니 ${hzText(hz)} 근처가 ${by < 0 ? '많습니다' : '모자랍니다'}.`,
+    effect,
+    items,
+  })
+}
 
 export async function diagnose(
   c: Context,
@@ -69,16 +186,6 @@ export async function diagnose(
     channels
       .filter((s) => kinds.includes(s.kind) && active(s.id))
       .toSorted((a, b) => loudness(b.id) - loudness(a.id))
-
-  /** 빠른 버튼에는 AI 가 없다 */
-  const plain = (why: string) =>
-    why.includes(GUARDED_GROUP)
-      ? '보호된 채널이 묶여 있어 카드로 만들지 않습니다. 사람이 직접 눌러야 합니다.'
-      : why.includes(GUARDED)
-        ? '보호된 채널입니다. 관리자가 믹서 탭이나 믹서 본체에서 직접 조절해야 합니다.'
-        : why.includes('30초 동안')
-          ? `${why} 급하면 믹서 본체에서 조절하세요.`
-          : why
 
   /** 안전 규칙을 통과한 카드만 남기고, 하나도 없으면 그 이유를 적는다 */
   async function answer(text: string, drafts: Draft[]): Promise<Diagnosis> {
@@ -400,25 +507,14 @@ export async function diagnose(
       })
     let full = false
     if (mic && heard) {
-      const eq = `/${mic}/eq`
-      const bands = [3, 2, 4, 1]
-      const free = (b: number) =>
-        values[`${eq}/${b}/type`] === 'PEQ' && Math.abs(num(`${eq}/${b}/g`)) < 0.5
-      const band = bands.find(free)
-      const off = values[`${eq}/on`] === false
-      full = !band
-      // 꺼진 EQ 를 켜면 남아 있던 다른 설정까지 들리므로, 모두 비어 있을 때만 켠다
-      if (band && (!off || bands.every((b) => Math.abs(num(`${eq}/${b}/g`)) < 0.5)))
+      full = !emptyBand(values, mic)
+      const items = inEmptyBand(values, mic, { hz: heard.hz, g: -by('eqGain', 3), q: 8 })
+      if (items)
         drafts.push({
           title: `${name(mic)}: ${heard.hz} Hz만 좁게 줄이기`,
           reason: `${heard.hz} Hz 근처가 계속 울리고 있습니다.`,
-          effect: '목소리는 거의 그대로이고 울리는 음만 작아집니다.',
-          items: [
-            { address: `${eq}/${band}/f`, value: heard.hz },
-            { address: `${eq}/${band}/q`, value: 8 },
-            { address: `${eq}/${band}/g`, value: -by('eqGain', 3) },
-            ...(off ? [{ address: `${eq}/on`, value: true }] : []),
-          ],
+          effect: TONES.howl.effect,
+          items,
         })
     }
     // 켜진 마이크가 많을수록 쉽게 울린다. 말하지 않는 동안일 수도 있어 카드로 만들지 않고 알려만 준다

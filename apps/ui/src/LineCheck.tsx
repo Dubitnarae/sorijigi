@@ -4,6 +4,7 @@ import { CHECKS, gainStep, judge } from '../../../packages/shared/soundcheck.ts'
 import { Checklist, LastNext, Precheck } from './Precheck.tsx'
 import { Scenes } from './Scenes.tsx'
 import { useName } from './Mixer.tsx'
+import { ChannelCheck } from './Sweep.tsx'
 import { change, onMeters, useStore } from './store.ts'
 
 const DRAW_MS = 300
@@ -57,7 +58,7 @@ function Line({ ch, peak }: { ch: number; peak: number }) {
   )
 }
 
-export function LineCheck() {
+export function LineCheck({ onCard }: { onCard: () => void }) {
   const [on, setOn] = useState(!!stop)
   const [, draw] = useState(0)
   const ready = useStore((s) => s.online && s.status?.phase === 'ready')
@@ -110,6 +111,7 @@ export function LineCheck() {
           </tbody>
         </table>
       )}
+      <ChannelCheck onCard={onCard} />
     </div>
   )
 }

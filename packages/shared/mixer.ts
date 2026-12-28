@@ -199,6 +199,8 @@ export const KINDS =
   '설교,사회,보컬,코러스,킥,스네어,탐,심벌,베이스,일렉 기타,어쿠스틱 기타,건반,악기,재생 음원,기타'.split(
     ',',
   )
+/** 사람 목소리인 종류 */
+export const VOICES = ['설교', '사회', '보컬', '코러스']
 /** 믹서에 적힌 이름으로 종류를 짐작한다. 맞지 않으면 사람이 고친다 */
 const GUESS: [RegExp, string][] = [
   [/설교|목사|pastor|sermon/i, '설교'],
@@ -245,6 +247,46 @@ export type MeterFrame = { ch: number[]; bus: number[]; mtx: number[]; main: num
 export type MeterSummary = { peak: number; average: number; clips: number; noSignal: boolean }
 export type Alert = { kind: 'feedback' | 'clip' | 'broadcast'; ch?: number; text: string }
 
+/** 채널 점검이 찾는 것과, 카드 없이도 사람이 직접 할 수 있는 일 */
+export const ISSUES = {
+  howl: {
+    name: '삐 소리(하울링) 조짐',
+    todo: '마이크가 스피커나 모니터를 향하지 않게 하고, 그 음만 좁게 줄입니다.',
+  },
+  rumble: {
+    name: '낮게 웅웅거림',
+    todo: '저음 잘라내기(하이패스 필터)를 켭니다. 마이크를 잡는 소리, 바람, 발소리가 흔한 원인입니다.',
+  },
+  mud: {
+    name: '먹먹하고 웅얼거림',
+    todo: '마이크를 입에서 조금 떼어 보고, 그 음을 조금 줄입니다.',
+  },
+  dull: {
+    name: '또렷하지 않고 묻힘',
+    todo: '마이크를 입 쪽으로 똑바로 향하게 하고, 말이 또렷해지는 음을 조금 올립니다.',
+  },
+  hiss: {
+    name: 'ㅅ·ㅊ 소리가 셈(치찰음)',
+    todo: '마이크를 입에서 살짝 비껴 보고, 그 음을 조금 줄입니다.',
+  },
+}
+export type Issue = { what: keyof typeof ISSUES; hz: number }
+/** problem 은 듣지 못한 이유 */
+export type SweepResult = { ch: number; at: number; issues: Issue[]; problem?: string }
+/** 채널 점검: 믹서의 분석기(RTA)로 목소리 마이크를 하나씩 듣는다 */
+export type Sweep = {
+  on: boolean
+  /** 누른 사람 */
+  by: string
+  /** 지금 듣는 채널. 분석기를 준비하거나 되돌리는 동안에는 없다 */
+  ch?: number
+  /** 이번에 들을 채널들 */
+  chs: number[]
+  results: SweepResult[]
+  /** 다 듣지 못하고 끝난 이유나, 분석기를 되돌리지 못했다는 안내 */
+  end: string
+}
+
 /** 화면이 부르는 서버 기능 */
 export type Api = {
   connect: (host: string) => void
@@ -271,6 +313,11 @@ export type Api = {
   runScene: (act: SceneAct, confirmed?: boolean) => ChangeResult
   /** 이 예배(slotId)에 부를 씬을 정한다. null 이면 푼다 */
   setSlotScene: (slot: string, scene: number | null) => void
+  /** 채널 점검을 시작한다. chs 가 없으면 지금 소리가 나는 목소리 마이크 모두 */
+  startSweep: (chs?: number[]) => void
+  stopSweep: () => void
+  /** 채널 점검에서 찾은 것 하나를 제안 카드로 만들어 대화에 띄운다 */
+  sweepCard: (ch: number, what: Issue['what']) => void
   presets: () => Preset[]
   /** 같은 이름이 있으면 덮어쓴다 */
   savePreset: (name: string, scope: Scope) => void
@@ -453,6 +500,7 @@ export type ServerMessage =
   | { t: 'shared'; shared: Shared }
   | { t: 'meters'; meters: MeterFrame }
   | { t: 'alerts'; alerts: Alert[] }
+  | { t: 'sweep'; sweep: Sweep }
   | { t: 'log'; entry: LogEntry }
   | { t: 'chat'; chat: Chat }
   /** 로그인이 되어 화면을 쓸 수 있음 / PIN 이 필요함 */

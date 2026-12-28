@@ -20,6 +20,7 @@ import { Ending, ServiceButton } from './Service.tsx'
 import { ReportForm, Reports } from './Report.tsx'
 import { Settings, StripMap } from './Setup.tsx'
 import { SupportBar } from './Support.tsx'
+import { SweepBar } from './Sweep.tsx'
 import { api, ask, toast as tell, tryCall, undo, undoAsked, useStore } from './store.ts'
 
 type Tab = '믹서' | '상세' | '점검' | '대화' | '기록' | '채널 맵' | '설정'
@@ -345,7 +346,8 @@ export function App() {
   const viewOnly = useStore((s) => s.shared.viewOnly)
   const reporter = useStore((s) => s.reporter)
   // 신고하러 들어온 사람이 좁은 화면에서 신고 칸을 찾지 않게 한다
-  const tab = picked ?? (reporter && matchMedia('(max-width: 1200px)').matches ? '대화' : '믹서')
+  const narrow = () => matchMedia('(max-width: 1200px)').matches
+  const tab = picked ?? (reporter && narrow() ? '대화' : '믹서')
   // 다른 역할로 다시 들어오면 못 쓰는 탭에 남아 있을 수 있다
   const shown = me && !tabsOf(me).includes(tab) ? '믹서' : tab
   if (needPin)
@@ -369,6 +371,7 @@ export function App() {
         </div>
       )}
       <Ending />
+      <SweepBar />
       <SupportBar />
       <Reports onAsk={() => setTab('대화')} />
       {/* 다 읽기 전에는 만질 수 없게 한다 */}
@@ -399,7 +402,7 @@ export function App() {
                   : '방송실 PC에 소리지기가 켜져 있는지(꺼졌으면 다시 켜기), 이 기기의 Wi-Fi가 교회 것인지 확인해 주세요. 저절로 다시 이어집니다. 급하면 믹서를 직접 만지세요.'}
               </p>
             ))}
-          {shown === '점검' && <LineCheck />}
+          {shown === '점검' && <LineCheck onCard={() => narrow() && setTab('대화')} />}
           {shown === '기록' && <History />}
           {shown === '채널 맵' && <StripMap />}
           {shown === '설정' && <Settings connect={<Connect />} />}

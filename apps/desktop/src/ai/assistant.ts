@@ -1,6 +1,7 @@
 // AI 대화: 질문을 받아 도구를 오가며 답이나 제안 카드를 만든다. 적용은 사람이 누를 때 변경 엔진이 한다.
 import {
   BACKUPS_MAX,
+  ISSUES,
   PROVIDERS,
   type AiSettings,
   type AiSlot,
@@ -9,6 +10,7 @@ import {
   type Chat,
   type ChatItem,
   type Church,
+  type Issue,
   type Limits,
   type Outcome as Felt,
   type Proposal,
@@ -31,7 +33,7 @@ import { looksSame } from '../mixer/params.ts'
 import { halfway } from '../engine/rules.ts'
 import type { X32Client } from '../mixer/client.ts'
 import type { Analysis } from '../state/analysis.ts'
-import { diagnose } from './diagnose.ts'
+import { diagnose, remedy } from './diagnose.ts'
 import { systemPrompt } from './prompt.ts'
 import { compare, listen, metersOf, RECHECK_MS, type Heard } from './recheck.ts'
 import {
@@ -440,6 +442,17 @@ export class Assistant {
     const rule = { quick, say, target: chosen, targets }
     if (options) this.#propose(text, { options, status: 'open' }, { rule })
     else this.#add({ role: 'ai', text, rule })
+  }
+
+  /** 채널 점검에서 찾은 것을 카드로 띄운다. 만들 수 없으면 이유를 알린다 */
+  async suggest(who: Who, id: string, found: Issue) {
+    needRole(who)
+    const c = this.#context(who, this.#settings.hideNames)
+    const { text, options } = await remedy(c, this.#d.limits(), id, found)
+    if (!options) throw new Error(text)
+    const say = `채널 점검 · ${stripName(c.values, id)}: ${ISSUES[found.what].name}`
+    this.#add({ role: 'user', who: who.name, text: say })
+    this.#propose(text, { options, status: 'open' }, {})
   }
 
   say(role: 'user' | 'ai', who: string, raw: unknown) {

@@ -20,6 +20,7 @@ import {
   type ServerMessage,
   type Shared,
   type SupportState,
+  type Sweep,
   type UpdateState,
   type Value,
   type Values,
@@ -47,6 +48,8 @@ type Store = {
   shared: Shared
   log: LogEntry[]
   alerts: Alert[]
+  /** 채널 점검 */
+  sweep: Sweep
   chat: Chat
   toast: string
   /** 사람에게 묻는 중인 확인창 */
@@ -85,6 +88,7 @@ let store: Store = {
   },
   log: [],
   alerts: [],
+  sweep: { on: false, by: '', chs: [], results: [], end: '' },
   chat: { items: [], busy: false, spent: 0 },
   toast: '',
   ask: null,
@@ -224,6 +228,7 @@ function open() {
       })
     else if (m.t === 'meters') for (const l of meterListeners) l(m.meters)
     else if (m.t === 'alerts') set({ alerts: m.alerts })
+    else if (m.t === 'sweep') set({ sweep: m.sweep })
     else if (m.t === 'chat') set({ chat: m.chat })
     else if (m.t === 'shared') set({ shared: m.shared })
     else if (m.t === 'me') {

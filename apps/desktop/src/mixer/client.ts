@@ -1,5 +1,5 @@
 // X32 연결: 전체 읽기(/node), 실시간 반영(/xremote), 끊김 감지와 다시 연결.
-// 쓰기는 write·recall·store 뿐이고 engine 의 ChangeEngine 만 부른다(tests/engine.test.ts 가 지킨다).
+// 쓰기는 write·recall·store·aim 뿐이고 engine 의 ChangeEngine 만 부른다(tests/engine.test.ts 가 지킨다).
 import dgram from 'node:dgram'
 import { EventEmitter } from 'node:events'
 import {
@@ -15,6 +15,9 @@ import { decode, encode, type OscArg, type OscMessage } from './osc.ts'
 import { LEAVES, looksSame, NODES, parseNode, readLeaf, writeLeaf } from './params.ts'
 
 const SCENE = '/-show/prepos/current'
+/** 분석기(RTA)가 듣는 곳. 비공식 문서: 0–31 채널 1–32 의 EQ 앞, 70 메인, 98–129 채널의 EQ 뒤 */
+const RTA = '/-stat/rtasource'
+const AIM_TRIES = 2
 const sceneAt = (n: number, leaf: string) =>
   `/-show/showfile/scene/${String(n).padStart(3, '0')}/${leaf}`
 const ORDER_MS = 3000 // 씬 부르기·저장의 답을 기다리는 시간
@@ -216,6 +219,20 @@ export class X32Client extends EventEmitter<{
     if (reply?.[1] !== 1) return false
     await new Promise((r) => setTimeout(r, SETTLE_MS))
     return (await this.sceneName(n)) === name
+  }
+
+  /** 분석기가 지금 듣는 곳의 번호. 믹서가 답하지 않으면 undefined */
+  async rtaSource(): Promise<number | undefined> {
+    const n = await this.#ask(RTA)
+    return typeof n === 'number' ? n : undefined
+  }
+  /** ChangeEngine 전용. 분석기가 들을 곳을 바꾸고, 다시 읽어 맞으면 true. 소리는 그대로다 */
+  async aim(n: number): Promise<boolean> {
+    for (let i = 0; i < AIM_TRIES; i++) {
+      this.#raw(RTA, [{ t: 'i', v: n }])
+      if ((await this.rtaSource()) === n) return true
+    }
+    return false
   }
 
   /** ChangeEngine 전용. 믹서는 보낸 쪽에 알려 주지 않으므로 쓴 뒤 read 로 확인해야 한다 */

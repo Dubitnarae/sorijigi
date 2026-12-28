@@ -405,7 +405,9 @@ test('믹서에 쓰는 코드는 변경 엔진뿐이다', () => {
   const users = readdirSync(root, { recursive: true, encoding: 'utf8' })
     .filter((f) => f.endsWith('.ts') && !f.endsWith('osc.ts')) // osc.ts 의 write 는 Buffer 것
     .filter((f) =>
-      /\.write\(|writeLeaf\(|\.recall\(|\.store\(/.test(readFileSync(join(root, f), 'utf8')),
+      /\.write\(|writeLeaf\(|\.recall\(|\.store\(|\.aim\(/.test(
+        readFileSync(join(root, f), 'utf8'),
+      ),
     )
     .map((f) => f.replaceAll('\\', '/'))
   expect(users.toSorted()).toEqual(['engine/engine.ts', 'mixer/client.ts', 'mixer/params.ts'])

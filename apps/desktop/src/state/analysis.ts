@@ -13,6 +13,7 @@ const PEAK_MIN_DB = -55
 const RING_MS = 1000
 const HOLD_MS = 300 // 드럼 같은 소리에 묻혀 봉우리로 안 보여도 이만큼은 이어진 것으로 본다
 const BROADCAST_MS = 10_000
+const RTA_MS = 5000
 
 type Peak = { since: number; last: number; level: number }
 
@@ -86,7 +87,7 @@ export class Analysis {
   }
 
   #addRta(at: number, bands: number[]) {
-    this.#rta = [...this.#rta.filter((r) => r.at >= at - 5000), { at, bands }]
+    this.#rta = [...this.#rta.filter((r) => r.at >= at - RTA_MS), { at, bands }]
     const seen = new Map<number, Peak>()
     for (let i = 2; i < bands.length - 2; i++) {
       const db = bands[i]
@@ -131,7 +132,8 @@ export class Analysis {
 
   /** 대역마다 평균 dB. 어느 쪽 소리가 많은지 견주는 용도 */
   spectrum(): Record<string, number> | undefined {
-    if (!this.#rta.length) return
+    // 채널 점검 동안에는 새 값이 오지 않는다. 옛것을 지금 소리로 알려 주지 않는다
+    if (this.#now() - (this.#rta.at(-1)?.at ?? -Infinity) > RTA_MS) return
     const ranges: [string, number, number][] = [
       ['저음 20–100 Hz', 20, 100],
       ['중저음 100–300 Hz', 100, 300],

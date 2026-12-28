@@ -242,6 +242,15 @@ export class ChangeEngine {
       : refuse('믹서에 값이 제대로 들어갔는지 확인하지 못했습니다. 믹서 화면을 확인해 주세요.')
   }
 
+  /** 분석기(RTA)가 들을 곳을 바꾼다. 소리는 그대로다. back 은 원래대로 돌리는 것이라 보기만일 때도 한다 */
+  tap(n: number, back = false): Promise<boolean> {
+    const run = this.#line
+      .then(() => (this.viewOnly && !back ? false : (this.#deps.client()?.aim(n) ?? false)))
+      .catch(() => false)
+    this.#line = run
+    return run
+  }
+
   // ── 씬 ──
 
   scenes(): Promise<SceneInfo[]> {
