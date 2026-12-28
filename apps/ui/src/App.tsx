@@ -44,7 +44,7 @@ const ICONS: Record<Tab, string> = {
 /** 마지막 변경 되돌리기. 바꾼 뒤 10초 동안 눈에 띄게 한다 */
 function UndoButton() {
   // 되돌리기 자체는 다시 되돌릴 대상으로 세지 않는다
-  const last = useStore((s) => s.log.find((e) => !e.undone && e.reason !== UNDO))
+  const last = useStore((s) => s.log.find((e) => !e.undone && e.items.length && e.reason !== UNDO))
   const mine = useStore((s) => last?.who === s.me?.name)
   const what = useStore((s) => {
     if (!last) return ''

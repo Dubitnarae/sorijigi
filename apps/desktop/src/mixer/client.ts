@@ -1,10 +1,12 @@
 // X32 연결: 전체 읽기(/node), 실시간 반영(/xremote), 끊김 감지와 다시 연결.
-// 쓰기는 write 하나뿐이고 engine 의 ChangeEngine 만 부른다(tests/engine.test.ts 가 지킨다).
+// 쓰기는 write·recall·store 뿐이고 engine 의 ChangeEngine 만 부른다(tests/engine.test.ts 가 지킨다).
 import dgram from 'node:dgram'
 import { EventEmitter } from 'node:events'
 import {
+  SCENE_MAX,
   two,
   type MixerStatus,
+  type SceneInfo,
   type Value,
   type Values,
 } from '../../../../packages/shared/mixer.ts'
@@ -13,6 +15,11 @@ import { decode, encode, type OscArg, type OscMessage } from './osc.ts'
 import { LEAVES, looksSame, NODES, parseNode, readLeaf, writeLeaf } from './params.ts'
 
 const SCENE = '/-show/prepos/current'
+const sceneAt = (n: number, leaf: string) =>
+  `/-show/showfile/scene/${String(n).padStart(3, '0')}/${leaf}`
+const ORDER_MS = 3000 // 씬 부르기·저장의 답을 기다리는 시간
+const SETTLE_MS = 1000 // 믹서는 씬을 다 부르기 전에 답할 수 있다
+const SYNC_MS = 15_000
 const READS = ['/info', '/node', '/xremote', '/batchsubscribe', '/renew']
 const RENEW_MS = 4000 // 미터 구독도 10초면 끊긴다
 const METER_LOST_MS = 2000
@@ -35,6 +42,11 @@ const REFRESH_MS = 200
 const LOUD = /^(ch|bus|mtx)\/\d\d\/mix$|^dca\/\d$|^config\/mute$|^main\/st\/mix$/
 const [HOT, COLD] = [true, false].map((loud) => NODES.filter((n) => LOUD.test(n) === loud))
 
+const scene = (n: number): OscArg[] => [
+  { t: 's', v: 'scene' },
+  { t: 'i', v: n },
+]
+
 export class X32Client extends EventEmitter<{
   status: [MixerStatus]
   change: [Values]
@@ -46,8 +58,8 @@ export class X32Client extends EventEmitter<{
   #sock = dgram.createSocket('udp4')
   #timer: NodeJS.Timeout
   #closed = false
-  /** 씬 정보를 물어보고 기다리는 중인 질문 */
-  #asking: { address: string; done: (v: unknown) => void } | undefined
+  /** 씬 정보를 물어보거나 시키고 답을 기다리는 곳: 주소 → 받을 곳들 */
+  #asking = new Map<string, ((args: unknown[]) => void)[]>()
   #scene: Promise<string> | undefined
   #meterAt = new Map<number, number>()
   #renewAt = -Infinity
@@ -125,22 +137,85 @@ export class X32Client extends EventEmitter<{
   async #readScene() {
     const n = await this.#ask(SCENE)
     if (typeof n !== 'number' || n < 0) return ''
-    const name = await this.#ask(`/-show/showfile/scene/${String(n).padStart(3, '0')}/name`)
+    const name = await this.#ask(sceneAt(n, 'name'))
     return `${two(n)} ${name ?? ''}`.trim()
   }
   async #ask(address: string): Promise<unknown> {
     for (let i = 0; i < READ_TRIES; i++) {
-      const value = await new Promise((done) => {
-        const asking = { address, done }
-        this.#asking = asking
-        setTimeout(() => {
-          if (this.#asking === asking) this.#asking = undefined
-          done(undefined)
-        }, READ_WAIT_MS)
-        this.#raw(address, [])
-      })
-      if (value !== undefined) return value
+      const reply = await this.#order(address, [], READ_WAIT_MS)
+      if (reply) return reply[0]
     }
+  }
+  /** 한 번 보내고 같은 주소로 오는 답을 기다린다. 답이 없으면 undefined */
+  #order(address: string, args: OscArg[], ms: number) {
+    return new Promise<unknown[] | undefined>((done) => {
+      const all = this.#asking.get(address) ?? []
+      this.#asking.set(address, [...all, done])
+      setTimeout(() => {
+        const left = this.#asking.get(address)?.filter((d) => d !== done) ?? []
+        if (left.length) this.#asking.set(address, left)
+        else this.#asking.delete(address)
+        done(undefined)
+      }, ms)
+      this.#raw(address, args)
+    })
+  }
+
+  /** 씬 하나의 이름. 비어 있는 칸이면 undefined, 믹서가 답하지 않으면 오류 */
+  async sceneName(n: number): Promise<string | undefined> {
+    const has = await this.#ask(sceneAt(n, 'hasdata'))
+    if (has === undefined) throw new Error('믹서가 답하지 않습니다.')
+    if (has !== 1) return
+    const name = await this.#ask(sceneAt(n, 'name'))
+    if (name === undefined) throw new Error('믹서가 답하지 않습니다.')
+    return String(name).trim()
+  }
+  /** 믹서에 저장된 씬 모두 */
+  async scenes(): Promise<SceneInfo[]> {
+    const out: SceneInfo[] = []
+    for (let from = 0; from <= SCENE_MAX; from += WINDOW) {
+      const part = Array.from(
+        { length: Math.min(WINDOW, SCENE_MAX + 1 - from) },
+        (_, i) => from + i,
+      )
+      const names = await Promise.all(part.map((n) => this.sceneName(n)))
+      names.forEach((name, i) => name !== undefined && out.push({ n: from + i, name }))
+    }
+    return out
+  }
+
+  /** ChangeEngine 전용. 씬을 부르고 모두 다시 읽는다. 확인되면 true.
+   *  다시 보내면 그사이 사람이 만진 것까지 덮으므로 답이 없어도 한 번만 보낸다 */
+  async recall(n: number): Promise<boolean> {
+    const reply = await this.#order('/load', scene(n), ORDER_MS)
+    const done = reply?.[1] === 1
+    // 답을 못 받았어도 불렀을 수 있으니 거절(0)이 아니면 다시 읽는다
+    if (reply && !done) return false
+    await new Promise((r) => setTimeout(r, SETTLE_MS))
+    // 믹서 화면과 예배 전 점검에 부른 씬이 보이게 한다. 표시만 옮겨지고 씬을 다시 부르지는 않는다
+    if (done && (await this.#ask(SCENE)) !== n) this.#raw(SCENE, [{ t: 'i', v: n }])
+    if (this.status.phase === 'offline') return false
+    this.#sync()
+    await new Promise<void>((end) => {
+      const timer = setTimeout(end, SYNC_MS)
+      const look = (s: MixerStatus) => {
+        if (s.phase === 'syncing') return
+        clearTimeout(timer)
+        this.off('status', look)
+        end()
+      }
+      this.on('status', look)
+    })
+    return done && this.status.phase === 'ready'
+  }
+
+  /** ChangeEngine 전용. 지금 상태를 씬으로 저장하고, 이름을 다시 읽어 맞으면 true */
+  async store(n: number, name: string): Promise<boolean> {
+    const texts = [name, ''].map((v): OscArg => ({ t: 's', v }))
+    const reply = await this.#order('/save', [...scene(n), ...texts], ORDER_MS)
+    if (reply?.[1] !== 1) return false
+    await new Promise((r) => setTimeout(r, SETTLE_MS))
+    return (await this.sceneName(n)) === name
   }
 
   /** ChangeEngine 전용. 믹서는 보낸 쪽에 알려 주지 않으므로 쓴 뒤 read 로 확인해야 한다 */
@@ -259,11 +334,11 @@ export class X32Client extends EventEmitter<{
       if (this.status.missing.includes(r.node))
         this.#setStatus({ missing: this.status.missing.filter((n) => n !== r.node) })
       if (this.#asked.delete(r.node)) this.#pump()
-    } else if (address === this.#asking?.address) {
+    } else if (this.#asking.has(address)) {
       // 물어본 답이다. 씬을 불렀다는 알림과 주소가 같아서 먼저 가른다
-      const { done } = this.#asking
-      this.#asking = undefined
-      done(args[0])
+      const waiting = this.#asking.get(address)!
+      this.#asking.delete(address)
+      for (const done of waiting) done(args)
     } else if (address === SCENE) {
       // 씬을 부르면 알림이 한꺼번에 쏟아져 빠질 수 있다
       this.#sync()

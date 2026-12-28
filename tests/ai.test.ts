@@ -836,6 +836,7 @@ test('AI 도구에는 읽기와 제안만 있다', () => {
     'ask_user_choice',
     'propose_changes',
     'propose_copy',
+    'propose_scene',
   ])
 })
 
@@ -1019,3 +1020,66 @@ test('믹서에 적힌 이름과 색을 바꾸고, 이름을 가리면 그 이�
   expect(sent).toContain('믹서에 적힌 이름')
   for (const name of ['SECRET', '보컬 1 →', 'HONGGIL']) expect(sent).not.toContain(name)
 }, 15000)
+
+/** 도구 하나를 부르게 하고, 카드나 돌려준 글을 돌려준다 */
+const useTool = async (name: string, input: object) => {
+  let first = true
+  brain = () => {
+    if (!first) return { text: '그만' }
+    first = false
+    return { calls: [{ name, input }] }
+  }
+  const item = await ask('씬')
+  return { item, why: String(ai.requests.at(-1)!.results[0] ?? '') }
+}
+
+test('씬을 부르는 카드는 확인하고 눌러야 되고, 예배 모드에서는 만들지도 적용하지도 못한다', async () => {
+  await use()
+  await call('saveSlots', [{ day: 0, start: '11:00', end: '12:30', name: '2부' }])
+  expect((await call('setSlotScene', '0 11:00', 2)).error).toBeUndefined()
+  expect(shared.slots[0].scene).toBe(2)
+  const seen = (await useTool('get_scenes', {})).why
+  expect(JSON.parse(seen)).toMatchObject({
+    scenes: expect.arrayContaining([{ n: 2, name: 'SUNDAY 2' }]),
+    services: [{ service: '2부(일 11:00)', scene: 2 }],
+  })
+
+  const load = { action: 'load', scene: 2, reason: '예배 준비' }
+  expect((await useTool('propose_scene', { ...load, scene: 40 })).why).toContain('씬이 없습니다')
+  const { item } = await useTool('propose_scene', load)
+  expect(item.proposal!.options[0]).toMatchObject({
+    title: '씬 02 SUNDAY 2 부르기',
+    items: [],
+    caution: true,
+  })
+  expect((await call('applyProposal', item.id, 0, false)).value).toMatchObject({ need: 'confirm' })
+  await call('setService', true)
+  expect((await call('applyProposal', item.id, 0, false, true)).value).toMatchObject({ need: 'no' })
+  expect((await useTool('propose_scene', load)).why).toContain('예배 모드')
+  await call('setService', false)
+  expect(sim.writes).toEqual([])
+
+  expect((await call('applyProposal', item.id, 0, false, true)).value.ok).toBe(true)
+  expect(sim.get(VOCAL)).toBeCloseTo(-10, 1)
+  const card = chat.items.find((i) => i.id === item.id)!.proposal!
+  expect(card).toMatchObject({ status: 'applied' })
+  expect(card.log).toBeUndefined()
+}, 15_000)
+
+test('AI 는 씬을 빈 칸에만 저장하고, 이름을 가리면 씬 이름도 보내지 않는다', async () => {
+  await use('claude', { hideNames: true })
+  await call('saveSlots', [{ day: 0, start: '11:00', end: '12:30', name: '홍길동 집회', scene: 1 }])
+  expect(
+    (await useTool('propose_scene', { action: 'save', name: '부활절', reason: 'x' })).why,
+  ).toContain('영문')
+  const { item } = await useTool('propose_scene', { action: 'save', name: 'EASTER', reason: 'x' })
+  expect(item.proposal!.options[0]).toMatchObject({ scene: { do: 'save', n: 3 }, caution: false })
+  expect((await call('applyProposal', item.id, 0, false)).value.ok).toBe(true)
+  expect(sim.writes).toEqual(['/save'])
+  sim.sceneName(1, 'GILDONG')
+  expect((await useTool('get_scenes', {})).why).toContain('"scene":1')
+  expect((await useTool('get_recent_changes', {})).why).toContain('씬 03 저장')
+  const sent = JSON.stringify(ai.requests.slice(-4).map((r) => r.body))
+  expect(sent).toContain('[제안 카드: 씬 03 저장')
+  expect(sent).not.toMatch(/GILDONG|홍길동|SUNDAY/)
+}, 15_000)

@@ -1,7 +1,15 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { DEFAULT_LIMITS, type LogEntry, type Value, type Who } from '../packages/shared/mixer.ts'
+import {
+  DEFAULT_LIMITS,
+  type LogEntry,
+  type SceneAct,
+  type Slot,
+  type Value,
+  type Who,
+} from '../packages/shared/mixer.ts'
+import { summarize } from '../apps/desktop/src/state/summary.ts'
 import { openDb, type Db } from '../apps/desktop/src/db/db.ts'
 import { ChangeEngine } from '../apps/desktop/src/engine/engine.ts'
 import { same } from '../apps/desktop/src/mixer/params.ts'
@@ -16,12 +24,14 @@ let db: Db
 let engine: ChangeEngine
 let logs: LogEntry[]
 let hot = false
+let slots: Slot[] = []
 beforeEach(async () => {
   sim = await startSim(0)
   client = new X32Client('127.0.0.1', sim.port)
   db = openDb(':memory:')
   logs = []
   hot = false
+  slots = []
   engine = new ChangeEngine({
     db,
     client: () => client,
@@ -31,6 +41,7 @@ beforeEach(async () => {
     isClipping: (a) => a === '/headamp/008/gain',
     isHot: () => hot,
     isSilent: (a) => a.startsWith('/ch/16/'),
+    slots: () => slots,
     onLog: (e) => logs.push(e),
   })
   await vi.waitFor(() => expect(client.status.phase).toBe('ready'), { timeout: 4000 })
@@ -393,7 +404,114 @@ test('믹서에 쓰는 코드는 변경 엔진뿐이다', () => {
   const root = join(import.meta.dirname, '../apps/desktop/src')
   const users = readdirSync(root, { recursive: true, encoding: 'utf8' })
     .filter((f) => f.endsWith('.ts') && !f.endsWith('osc.ts')) // osc.ts 의 write 는 Buffer 것
-    .filter((f) => /\.write\(|writeLeaf\(/.test(readFileSync(join(root, f), 'utf8')))
+    .filter((f) =>
+      /\.write\(|writeLeaf\(|\.recall\(|\.store\(/.test(readFileSync(join(root, f), 'utf8')),
+    )
     .map((f) => f.replaceAll('\\', '/'))
   expect(users.toSorted()).toEqual(['engine/engine.ts', 'mixer/client.ts', 'mixer/params.ts'])
 })
+
+const SUNDAY1: SceneAct = { do: 'load', n: 1, name: 'SUNDAY 1' }
+const scene = (act: SceneAct, who = admin, confirmed = true) =>
+  engine.scene(who, act, 'manual', confirmed)
+
+test('씬은 확인을 받고 한 번만 부르며, 부르기 전 상태를 남기고 새 값을 모두 읽는다', async () => {
+  const asked = await scene(SUNDAY1, admin, false)
+  expect(asked).toMatchObject({ ok: false, need: 'confirm' })
+  expect(JSON.stringify(asked)).toMatch(/01번\(SUNDAY 1\).*팬텀/)
+  expect(sim.writes).toEqual([])
+
+  expect(await scene(SUNDAY1)).toMatchObject({ ok: true })
+  expect(sim.writes).toEqual(['/load'])
+  expect(client.values.get(FADER)).toBeCloseTo(-5, 1)
+  expect(client.values.get('/ch/12/mix/on')).toBe(false)
+  expect(await client.scene()).toBe('01 SUNDAY 1')
+  expect(logs.at(-1)).toMatchObject({ reason: '씬 01 SUNDAY 1 부르기', items: [], result: 'ok' })
+
+  // 되돌리기로는 돌아오지 않고, 남겨 둔 상태로 복원한다
+  expect(await engine.undo(admin, logs.at(-1)!.id, true)).toMatchObject({ ok: false, need: 'no' })
+  const [saved] = engine.snapshots()
+  expect(saved.reason).toBe('씬 01 부르기 전')
+  expect((await engine.restore(admin, '복원', engine.diff(admin, saved.id))).ok).toBe(true)
+  expect(sim.get(FADER)).toBeCloseTo(0, 1)
+  const text = summarize(engine.history().toReversed(), {}, 0, Date.now())
+  expect(text).toContain('씬 01 SUNDAY 1 부르기')
+  expect(text).toContain('씬을 부른 뒤 달라진 것')
+  expect(summarize(engine.history().toReversed(), {}, 0, Date.now(), false)).not.toContain('SUNDAY')
+}, 15_000)
+
+test('예배 모드, 보기만, 신고자, 정해 두지 않은 씬은 부르지 못한다', async () => {
+  const no = async (act: SceneAct, who = admin) => {
+    const r = await scene(act, who)
+    expect(r).toMatchObject({ ok: false, need: 'no' })
+    return JSON.stringify(r)
+  }
+  expect(await no(SUNDAY1, helper)).toContain('정해 둔 씬만')
+  slots = [{ day: 0, start: '11:00', end: '12:00', name: '', scene: 1 }]
+  expect(await engine.reviewScene(helper, SUNDAY1)).toMatchObject({ ok: true })
+  await no(SUNDAY1, { name: '신고자', role: 'reporter' })
+  engine.service = true
+  expect(await no(SUNDAY1)).toContain('예배 모드')
+  engine.service = false
+  engine.viewOnly = true
+  await no(SUNDAY1)
+  engine.viewOnly = false
+  expect(await no({ do: 'load', n: 50, name: '' })).toContain('비어')
+  expect(await no({ do: 'load', n: 1.5, name: '' })).toContain('번호')
+  // 목록을 본 뒤 믹서에서 다른 씬이 되었다
+  sim.sceneName(1, 'OTHER')
+  expect(await no(SUNDAY1)).toContain('그사이')
+  expect(sim.writes).toEqual([])
+  expect(logs).toEqual([])
+})
+
+test('지금 예배에 정해 둔 것과 다른 씬이면 그렇게 묻는다', async () => {
+  slots = [{ day: new Date().getDay(), start: '00:00', end: '24:00', name: '', scene: 2 }]
+  expect(JSON.stringify(await scene(SUNDAY1, admin, false))).toContain('정해 둔 씬은 02번')
+})
+
+test('빈 칸에는 봉사자도 저장하고, 덮어쓰기는 관리자가 확인한 뒤에만 한다', async () => {
+  await put(FADER, 3)
+  sim.writes.length = 0
+  const save = (n: number, name: string, old?: string): SceneAct => ({ do: 'save', n, name, old })
+  expect(await scene(save(3, 'EASTER'), helper, false)).toMatchObject({ ok: true })
+  expect(await engine.scenes()).toContainEqual({ n: 3, name: 'EASTER' })
+  // 그사이 찬 칸, 봉사자의 덮어쓰기, 0번, 한글 이름
+  for (const [act, who] of [
+    [save(3, 'NEW'), admin],
+    [save(3, 'NEW', 'EASTER'), helper],
+    [save(0, 'NEW', '가상 믹서'), admin],
+    [save(4, '부활절'), admin],
+  ] as const)
+    expect(await scene(act, who), act.name).toMatchObject({ ok: false, need: 'no' })
+  expect(await scene(save(3, 'NEW', 'EASTER'), admin, false)).toMatchObject({ need: 'confirm' })
+  expect(sim.writes).toEqual(['/save'])
+  expect(await scene(save(3, 'NEW', 'EASTER'))).toMatchObject({ ok: true })
+
+  sim.set(FADER, -20)
+  expect((await scene({ do: 'load', n: 3, name: 'NEW' })).ok).toBe(true)
+  expect(client.values.get(FADER)).toBeCloseTo(3, 1)
+}, 15_000)
+
+test('믹서가 답하지 않으면 다시 보내지 않고 확인하지 못했다고 알린다', async () => {
+  let sent = 0
+  sim.drop = (a) => a === '/load' && !!++sent
+  const r = await scene(SUNDAY1)
+  expect(r).toMatchObject({ ok: false, need: 'no' })
+  expect(JSON.stringify(r)).toContain('확인하지 못했습니다')
+  expect(sent).toBe(1)
+  expect(logs.at(-1)!.result).toBe('failed')
+  // 그 뒤에도 다른 변경은 된다
+  sim.drop = () => false
+  expect((await put(FADER, 2)).ok).toBe(true)
+}, 15_000)
+
+test('씬을 부르는 동안 급히 끈 것은 씬이 덮지 않게 뒤에 한다', async () => {
+  const loading = scene(SUNDAY1)
+  await vi.waitFor(() => expect(sim.writes).toContain('/load'))
+  const mute = put('/ch/04/mix/on', false)
+  expect((await loading).ok).toBe(true)
+  expect((await mute).ok).toBe(true)
+  expect(sim.writes.indexOf('/ch/04/mix/on')).toBeGreaterThan(sim.writes.indexOf('/load'))
+  expect(sim.get('/ch/04/mix/on')).toBe(false)
+}, 15_000)

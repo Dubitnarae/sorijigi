@@ -8,12 +8,16 @@ import {
   headampOf,
   membersOf,
   mutedBy,
+  SCENE_MAX,
+  sceneText,
+  slotText,
   socketsOf,
   two,
   type Outcome as Felt,
   type Alert,
   type Proposal,
   type ProposalOption,
+  type SceneAct,
   type StripInfo,
   type Value,
   type Values,
@@ -417,6 +421,9 @@ function mistaken(values: Values, title: string, items: ProposalOption['items'])
   }
 }
 
+/** 씬 이름은 가리기로 했을 수 있어 번호만 남긴다 */
+const unnamed = (text: string) => text.replace(/^(씬 \d\d) .*?( 부르기| 저장)$/, '$1$2')
+
 const COPY_MAX = 8
 /** 베낄 수 있는 묶음 */
 const PARTS: Record<string, RegExp> = {
@@ -523,6 +530,7 @@ export const TOOLS: Tool[] = [
           ...(!c.hideNames && { who: e.who }),
           by: { manual: '직접 조작', proposal: '제안 적용', restore: '되돌리기' }[e.source],
           undone: e.undone,
+          ...(!e.items.length && { scene: c.hideNames ? unnamed(e.reason) : e.reason }),
           changes: e.items
             .slice(0, 8)
             .map((i) =>
@@ -697,6 +705,82 @@ export const TOOLS: Tool[] = [
         : { proposal: { options: [r], status: 'open' } }
     },
   },
+  {
+    name: 'get_scenes',
+    description:
+      '믹서에 저장된 씬의 번호와 이름, 예배 시간표마다 부르기로 정해 둔 씬을 읽는다. 씬을 부르거나 저장하는 제안을 하기 전에 부른다.',
+    schema: object({}),
+    async run(_, c) {
+      try {
+        const scenes = await c.engine.scenes()
+        return json({
+          scenes: scenes.map(({ n, name }) => (c.hideNames ? { n } : { n, name })),
+          services: c.engine.slots().map((s) => ({
+            service: slotText(c.hideNames ? { ...s, name: '' } : s),
+            scene: s.scene ?? '정하지 않음',
+          })),
+        })
+      } catch (e) {
+        return { text: (e as Error).message, error: true }
+      }
+    },
+  },
+  {
+    name: 'propose_scene',
+    description:
+      '믹서에 저장된 씬을 부르거나, 지금 상태를 새 씬으로 저장하는 제안 카드를 만든다. 사용자가 버튼을 눌러야 된다. 부르기는 예배 모드에서 못 쓴다. 저장은 프로그램이 고른 빈 칸에만 한다. 부르면 이번 답은 여기서 끝난다.',
+    schema: object(
+      {
+        action: { type: 'string', enum: ['load', 'save'], description: 'load 부르기, save 저장' },
+        scene: { type: 'number', description: '부를 씬 번호. 저장할 때는 적지 않는다' },
+        name: str('저장할 이름. 영문·숫자 16자까지. 예: EASTER 1. 부를 때는 적지 않는다'),
+        reason: str('왜 이렇게 하는지 한두 문장'),
+      },
+      ['action', 'reason'],
+    ),
+    async run(input, c) {
+      const reason = text(input.reason)
+      const load = input.action === 'load'
+      if (!reason || (!load && input.action !== 'save'))
+        return { text: 'action 은 load 나 save 로, reason 도 채워 주세요.', error: true }
+      let act: SceneAct
+      try {
+        const scenes = await c.engine.scenes()
+        if (load) {
+          const found = scenes.find((s) => s.n === Number(input.scene))
+          if (!found)
+            return { text: '그 번호에는 씬이 없습니다. get_scenes 로 보세요.', error: true }
+          act = { do: 'load', ...found }
+        } else {
+          const free = Array.from({ length: SCENE_MAX }, (_, i) => i + 1).find(
+            (n) => !scenes.some((s) => s.n === n),
+          )
+          if (!free)
+            return {
+              text: '빈 칸이 없습니다. 관리자가 점검 탭에서 덮어쓸 씬을 직접 고르게 안내하세요.',
+              error: true,
+            }
+          act = { do: 'save', n: free, name: text(input.name) }
+        }
+        const r = await c.engine.reviewScene(c.who, act)
+        if (!r.ok) return { text: r.text, error: true }
+      } catch (e) {
+        return { text: (e as Error).message, error: true }
+      }
+      const option: ProposalOption = {
+        title: sceneText(act),
+        reason,
+        effect: load
+          ? '채널·메인·마이크 전원·라우팅까지 저장된 대로 한꺼번에 바뀝니다.'
+          : '소리는 바뀌지 않고, 지금 믹서 상태가 빈 칸에 저장됩니다.',
+        items: [],
+        caution: load,
+        canHalve: false,
+        scene: act,
+      }
+      return { proposal: { options: [option], status: 'open' } }
+    },
+  },
 ]
 
 export async function runTool(call: Call, c: Context): Promise<Outcome> {
@@ -743,7 +827,10 @@ export function proposalText(p: Proposal): string {
   return p.options
     .map((o, i) => {
       const mark = p.chosen === undefined || p.chosen === i ? result : '고르지 않음'
-      return `[제안 카드: ${o.title} (${movesText(o.items)}) — ${mark}]`
+      const what = o.scene
+        ? sceneText({ ...o.scene, name: '' })
+        : `${o.title} (${movesText(o.items)})`
+      return `[제안 카드: ${what} — ${mark}]`
     })
     .join('\n')
 }

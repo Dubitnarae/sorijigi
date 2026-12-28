@@ -35,6 +35,7 @@ import {
   type Notes,
   type Precheck,
   type RemoteState,
+  type SceneAct,
   type Report,
   type ServerMessage,
   type Shared,
@@ -118,7 +119,14 @@ const REPORTER_CAN = new Set<keyof Api>(['report', 'logout', 'logError'])
 /** 원격 지원이 부를 수 있는 기능. 믹서를 바꾸는 것은 하나도 없다 */
 const SUPPORT_CAN = new Set<keyof Api>(['history', 'precheck', 'diagnose', 'say', 'logError'])
 /** 늦게 도착하면 버리는 기능. Wi-Fi 가 막혔다 풀릴 때 상황이 바뀐 뒤에 믹서가 바뀌지 않게 한다 */
-const MIXES = new Set<keyof Api>(['change', 'undo', 'restore', 'loadPreset', 'applyProposal'])
+const MIXES = new Set<keyof Api>([
+  'change',
+  'undo',
+  'restore',
+  'loadPreset',
+  'applyProposal',
+  'runScene',
+])
 const LATE_BEATS = 3
 /** 화면이 저절로 부르거나 너무 잦아 기록하지 않는 기능. 변경은 변경 이력에 남는다 */
 const QUIET = new Set<keyof Api>(['change', 'history', 'handover', 'logError', 'tellRemote'])
@@ -230,6 +238,7 @@ export async function startServer({
         users.length > 0 && users.every((c) => analysis.summary(`ch/${c}`, SILENT_MS)?.noSignal)
       )
     },
+    slots: settings.slots,
     onLog: (entry) => broadcast({ t: 'log', entry }),
   })
   engine.viewOnly = db.getSetting('viewOnly') === 'on'
@@ -958,6 +967,25 @@ export async function startServer({
       const base: Base = { at: Date.now(), gains }
       if (slot) db.setSetting('gainBases', JSON.stringify({ ...ownBases(), [slotId(slot)]: base }))
       else db.setSetting('gainBase', JSON.stringify(base))
+    },
+    scenes: () => engine.scenes(),
+    runScene(who, act, confirmed) {
+      if (act?.do !== 'load' && act?.do !== 'save') throw new Error('모르는 요청입니다.')
+      const clean: SceneAct = {
+        do: act.do,
+        n: Number(act.n),
+        name: String(act.name ?? '').trim(),
+        ...(act.do === 'save' && typeof act.old === 'string' && { old: act.old }),
+      }
+      return engine.scene(who, clean, 'manual', confirmed === true)
+    },
+    setSlotScene(who, id, scene) {
+      adminOnly(who)
+      if (!slotOf(id)) throw new Error('시간표에 없는 예배입니다. 다시 골라 주세요.')
+      settings.saveSlots(
+        settings.slots().map((s) => (slotId(s) === id ? { ...s, scene: scene ?? undefined } : s)),
+      )
+      broadcast({ t: 'shared', shared: shared() })
     },
     presets: () => settings.presets(),
     savePreset(who, name, scope) {

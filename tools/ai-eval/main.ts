@@ -33,7 +33,11 @@ function matches(item: ChatItem, want: Want[]): boolean {
     const told = item.role === 'ai' && !item.choices && !item.proposal
     if (w === 'tell') return told
     if ('says' in w) return told && w.says.test(item.text)
-    return !!item.proposal?.options.some((o) =>
+    const options = item.proposal?.options ?? []
+    if ('scene' in w) return options.some(({ scene }) => scene?.do === w.scene && scene.n === w.n)
+    if ('every' in w)
+      return options.some((o) => w.every.every((re) => o.items.some((i) => re.test(i.address))))
+    return options.some((o) =>
       o.items.some((i) => {
         if (!w.move.test(i.address)) return false
         const rise = Number(i.to) - Number(i.from)
@@ -75,6 +79,9 @@ for (let n = 0; n < asked.length; n++) {
     isHot: () => false,
     isSilent: (a) =>
       a.startsWith('/ch/') && analysis.summary(`ch/${Number(a.slice(4, 6))}`)?.noSignal === true,
+    slots: () => [
+      { day: new Date().getDay(), start: '00:00', end: '24:00', name: '주일 2부', scene: 2 },
+    ],
     onLog: () => {},
   })
   const assistant = new Assistant({

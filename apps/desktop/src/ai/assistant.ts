@@ -84,6 +84,7 @@ const READ: Record<string, string> = {
   get_spectrum_summary: '주파수 분석',
   get_recent_changes: '최근에 바꾼 것',
   get_feedback_alerts: '하울링 의심 주파수',
+  get_scenes: '씬 목록',
 }
 // 답하지 못한 모델은 1분 쉬고, 이어서 실패하면 2, 4, 8… 분으로 늘린다(하루 한도에 걸린 경우)
 const REST_MS = 60_000
@@ -624,6 +625,15 @@ export class Assistant {
     const o = this.#open(id).options[option]
     if (!o || (half && !o.canHalve)) throw new Error('고를 수 없는 선택지입니다.')
     this.#applying.add(id)
+    if (o.scene)
+      try {
+        const r = await this.#d.engine.scene(who, o.scene, 'proposal', confirmed)
+        // log 를 남기지 않아 되돌리기와 「들어 보니 어떤가요?」가 뜨지 않는다. 씬은 되돌리기로 돌아오지 않는다
+        if (r.ok) this.#update(id, { status: 'applied', chosen: option, by: who.name })
+        return r
+      } finally {
+        this.#applying.delete(id)
+      }
     const values = this.#context(who, false).values
     const before = listen(
       this.#d.analysis(),

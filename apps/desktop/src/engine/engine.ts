@@ -3,12 +3,20 @@ import { label, some, stripName } from '../../../../packages/shared/labels.ts'
 import {
   busPair,
   membersOf,
+  SCENE_MAX,
+  SCENE_NAME,
+  sceneText,
+  slotNext,
+  two,
   UNDO,
   type ChangeItem,
   type ChangeResult,
   type DiffItem,
   type Limits,
   type LogEntry,
+  type SceneAct,
+  type SceneInfo,
+  type Slot,
   type Snapshot,
   type Source,
   type Value,
@@ -55,6 +63,8 @@ type Deps = {
   /** 메인 출력이 이미 큰지, 이 채널에 들어오는 소리가 없는지(AI 제안에만 쓴다) */
   isHot: () => boolean
   isSilent: (address: string) => boolean
+  /** 예배 시간표. 예배마다 부를 씬이 적혀 있다 */
+  slots: () => Slot[]
   onLog: (e: LogEntry) => void
 }
 type Item = LogEntry['items'][number]
@@ -75,6 +85,7 @@ const isOff = ({ address, value }: ChangeItem) =>
 /** 짝지은 버스는 한쪽을 바꾸면 다른 쪽도 따라가므로 같은 것으로 본다 */
 const slot = (address: string) =>
   address.replace(/^\/bus\/(\d\d)/, (_, n) => `/bus/${Math.ceil(Number(n) / 2)}`)
+const VIEW_ONLY = '지금은 보기만 하는 상태입니다. 관리자가 설정에서 풀어야 바꿀 수 있습니다.'
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export class ChangeEngine {
@@ -84,6 +95,8 @@ export class ChangeEngine {
   viewOnly = false
   #deps: Deps
   #line: Promise<unknown> = Promise.resolve()
+  /** 씬을 부르는 중. 이때 쓴 값은 씬이 덮을 수 있다 */
+  #loading = false
   /** 처리 중이거나 줄에서 기다리는 작업이 만지는 것 */
   #pending = new Set<string[]>()
   /** 주소마다 최근 30초의 변경: 언제, 바뀌기 전 값 */
@@ -99,6 +112,7 @@ export class ChangeEngine {
     // 앞의 작업이 같은 것을 만지고 있으면 그 뒤에 해야 끈 것이 다시 켜지지 않는다
     const hurry =
       req.source === 'manual' &&
+      !this.#loading &&
       req.items.every(isOff) &&
       !mine.some((s) => [...this.#pending].some((p) => p.includes(s)))
     this.#pending.add(mine)
@@ -191,8 +205,7 @@ export class ChangeEngine {
   }
 
   async #apply(req: Request): Promise<ChangeResult> {
-    if (this.viewOnly)
-      return refuse('지금은 보기만 하는 상태입니다. 관리자가 설정에서 풀어야 바꿀 수 있습니다.')
+    if (this.viewOnly) return refuse(VIEW_ONLY)
     const checked = await this.#check(req)
     if (!checked.ok) return refuse(checked.text, checked.need)
     const { client, items, question } = checked
@@ -227,6 +240,107 @@ export class ChangeEngine {
     return good
       ? { ok: true, entry: entry || null, ...(lost && { note }) }
       : refuse('믹서에 값이 제대로 들어갔는지 확인하지 못했습니다. 믹서 화면을 확인해 주세요.')
+  }
+
+  // ── 씬 ──
+
+  scenes(): Promise<SceneInfo[]> {
+    const client = this.#deps.client()
+    if (client?.status.phase !== 'ready') throw new Error('믹서와 연결된 뒤에 씬을 볼 수 있습니다.')
+    return client.scenes()
+  }
+  slots = () => this.#deps.slots()
+
+  /** 바꾸지 않고 안전 규칙만 본다. 되면 사람에게 물을 글을 돌려준다 */
+  async reviewScene(
+    who: Who,
+    act: SceneAct,
+  ): Promise<{ ok: true; client: X32Client; question: string } | Refusal> {
+    const client = this.#deps.client()
+    const { n, name } = act
+    const load = act.do === 'load'
+    if (client?.status.phase !== 'ready') return refuse('믹서와 연결된 뒤에 할 수 있습니다.')
+    if (who.role === 'reporter') return refuse('보기만 할 수 있는 역할입니다.')
+    if (!Number.isInteger(n) || n < 0 || n > SCENE_MAX) return refuse('씬 번호는 0–99입니다.')
+    if (load && this.service)
+      return refuse(
+        '예배 모드에서는 씬을 부를 수 없습니다. 소리가 한꺼번에 바뀌므로 예배 전에만 부릅니다.',
+      )
+    const planned = this.slots().some((s) => s.scene === n)
+    if (load && who.role !== 'admin' && !planned)
+      return refuse(
+        '봉사자는 관리자가 예배에 정해 둔 씬만 부를 수 있습니다. 관리자가 점검 탭에서 정해 줍니다.',
+      )
+    if (!load && n === 0) return refuse('0번은 믹서의 처음 상태가 들어 있는 칸이라 쓰지 않습니다.')
+    if (!load && !SCENE_NAME.test(name))
+      return refuse('씬 이름은 영문과 숫자로 16자까지 적어 주세요.')
+
+    const now = await client.sceneName(n)
+    if (load && now === undefined) return refuse(`씬 ${two(n)}번은 비어 있습니다.`)
+    if (now !== (load ? name : act.old))
+      return refuse('씬 목록이 그사이 바뀌었습니다. 목록을 다시 보고 골라 주세요.')
+    if (!load && now !== undefined && who.role !== 'admin')
+      return refuse('이미 있는 씬을 덮어쓰는 것은 관리자만 할 수 있습니다.')
+    const title = `씬 ${two(n)}번(${now ?? name})`
+    const next = slotNext(this.slots())
+    const other = next?.scene !== undefined && next.scene !== n
+    if (load)
+      return {
+        ok: true,
+        client,
+        question: [
+          `${title}을 부릅니다. 페이더·뮤트·음색은 물론 메인 크기, 마이크 전원(팬텀), 라우팅까지 저장된 대로 한꺼번에 바뀝니다. 갑자기 큰 소리가 날 수 있으니 예배당에 알리고 누르세요.`,
+          other && `지금 예배에 정해 둔 씬은 ${two(next.scene!)}번입니다. 번호를 다시 봐 주세요.`,
+          '지금 상태는 기록 탭의 「저장한 상태」에 남겨 둡니다. 마이크 전원과 라우팅은 거기서 되돌릴 수 없습니다.',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      }
+    return {
+      ok: true,
+      client,
+      question:
+        now === undefined
+          ? ''
+          : `${title}에 지금 믹서 상태를 덮어씁니다. 전에 저장한 내용은 사라지고 되돌릴 수 없습니다.`,
+    }
+  }
+
+  /** 씬을 부르거나 저장한다. 다른 변경과 같은 줄에서 차례로 한다 */
+  scene(who: Who, act: SceneAct, source: Source, confirmed = false): Promise<ChangeResult> {
+    const run = this.#line
+      .then(() => this.#scene(who, act, source, confirmed))
+      .catch((e: Error) => refuse(`하지 못했습니다. ${e.message}`))
+      .finally(() => (this.#loading = false))
+    this.#line = run
+    return run
+  }
+
+  async #scene(who: Who, act: SceneAct, source: Source, confirmed: boolean): Promise<ChangeResult> {
+    if (this.viewOnly) return refuse(VIEW_ONLY)
+    const load = act.do === 'load'
+    this.#loading = load
+    const checked = await this.reviewScene(who, act)
+    if (!checked.ok) return refuse(checked.text)
+    const { client, question } = checked
+    if (question && !confirmed) return refuse(question, 'confirm')
+    const title = `씬 ${two(act.n)}`
+    // 지금 상태를 남기지 못하면(디스크 가득 참) 부르지 않는다. 돌아올 길이 없어진다
+    if (load) this.takeSnapshot(`${title} 부르기 전`, true)
+    const id = this.#record({ who, source, reason: sceneText(act), items: [] }, [])
+    const good = await (load ? client.recall(act.n) : client.store(act.n, act.name)).catch(
+      () => false,
+    )
+    if (load) this.#recent.clear() // 씬이 바꾼 값은 사람이 조금씩 올린 것으로 세지 않는다
+    if (!good)
+      this.#deps.db.sql.prepare("UPDATE change_log SET result = 'failed' WHERE id = ?").run(id)
+    const entry = this.entry(id)!
+    this.#deps.onLog(entry)
+    return good
+      ? { ok: true, entry }
+      : refuse(
+          `${title}번을 ${load ? '불렀는지' : '저장했는지'} 확인하지 못했습니다. 믹서 화면을 확인해 주세요.`,
+        )
   }
 
   /** 지금 한 번에 바꿀 수 있는 dB */
@@ -327,6 +441,10 @@ export class ChangeEngine {
   async undo(who: Who, id: number, confirmed = false): Promise<ChangeResult> {
     const e = this.entry(id)
     if (!e || e.undone) return refuse('이미 되돌린 변경입니다.')
+    if (!e.items.length)
+      return refuse(
+        '씬은 되돌리기로 돌아오지 않습니다. 기록 탭의 「저장한 상태」에서 「부르기 전」을 골라 복원해 주세요.',
+      )
     // 프리셋처럼 여럿일 때 하나가 막혔다고 나머지까지 못 되돌리면 안 된다
     const free = e.items.filter(
       (i) => !this.verdict({ who, source: 'restore' }, i.address, i.before, i.after),

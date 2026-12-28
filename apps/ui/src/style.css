@@ -102,6 +102,16 @@ footer {
   min-width: 0;
 }
 
+.inline label :is(input, select) {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+}
+
+.precheck .inline {
+  margin-top: 12px;
+}
+
 .inline button {
   flex: none;
 }

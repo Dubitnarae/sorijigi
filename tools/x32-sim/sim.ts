@@ -25,6 +25,8 @@ export type Sim = {
   set: (address: string, value: Value, quiet?: boolean) => void
   /** 씬을 부른 것처럼 한꺼번에 바꾸고, 전체를 다시 읽으라고 알린다 */
   load: (entries: [string, Value][]) => void
+  /** 저장된 씬의 이름. 이름을 주면 믹서 앞에서 고친 것처럼 바꾼다 */
+  sceneName: (n: number, name?: string) => string | undefined
   close: () => void
 }
 
@@ -68,6 +70,25 @@ function initialValues() {
   ;[4, 5, 6, 7, 8, 9, 1, 2].forEach((src, i) => put(`/outputs/main/0${i + 1}/src`, src))
   return values
 }
+
+/** 예시 씬: 이름과, 처음 상태에서 다른 값 */
+const EXAMPLES: [string, [string, Value][]][] = [
+  [
+    'SUNDAY 1',
+    [
+      ['/ch/04/mix/fader', -5],
+      ['/ch/12/mix/on', false],
+    ],
+  ],
+  [
+    'SUNDAY 2',
+    [
+      ['/ch/04/mix/fader', -10],
+      ['/dca/1/fader', -5],
+      ['/main/st/mix/fader', -3],
+    ],
+  ],
+]
 
 /** 시나리오에 맞는 미터 한 장. 실물과 같은 리틀 엔디언 */
 /** boost 는 처음보다 게인을 올린 만큼(dB). 쓰지 않는 채널이면 undefined */
@@ -116,6 +137,14 @@ function meterBlob(
 /** port 0 이면 빈 포트를 쓴다(테스트용). 이 컴퓨터 안에서만 접속된다. */
 export async function startSim(port = 10023): Promise<Sim> {
   const values = initialValues()
+  const scenes = new Map(
+    [['가상 믹서', []] as (typeof EXAMPLES)[number], ...EXAMPLES].map(([name, diff], n) => {
+      const own = new Map(values)
+      for (const [address, value] of diff) own.set(address, writeLeaf(address, value))
+      return [n, { name, values: own }]
+    }),
+  )
+  let current = 0
   const remotes = new Map<string, { port: number; address: string; until: number }>()
   const sock = dgram.createSocket('udp4')
   const meters = new Map<string, { port: number; address: string; n: number; until: number }>()
@@ -145,6 +174,12 @@ export async function startSim(port = 10023): Promise<Sim> {
   const boost = (ch: number) =>
     sim.get(`/ch/${two(ch)}/config/name`) ? gain(ch) - base[ch - 1] : undefined
 
+  const tellScene = (except?: string) => {
+    for (const [k, r] of remotes)
+      if (k !== except)
+        sock.send(encode('/-show/prepos/current', [{ t: 'i', v: current }]), r.port, r.address)
+  }
+
   const sim: Sim = {
     port: 0,
     scene: 'normal',
@@ -158,8 +193,13 @@ export async function startSim(port = 10023): Promise<Sim> {
     load(entries) {
       for (const [address, value] of entries) values.set(address, writeLeaf(address, value))
       rebase()
-      for (const r of remotes.values())
-        sock.send(encode('/-show/prepos/current', [{ t: 'i', v: 0 }]), r.port, r.address)
+      current = 0
+      tellScene()
+    },
+    sceneName(n, name) {
+      const s = scenes.get(n)
+      if (s && name !== undefined) s.name = name
+      return s?.name
     },
     close() {
       clearInterval(timer)
@@ -217,17 +257,40 @@ export async function startSim(port = 10023): Promise<Sim> {
       return
     }
 
-    if (address === '/-show/prepos/current' && !args.length)
-      return reply(address, [{ t: 'i', v: 0 }])
-    if (address === '/-show/showfile/scene/000/name') return reply(address, texts('가상 믹서'))
+    if (address === '/-show/prepos/current') {
+      if (!args.length) return reply(address, [{ t: 'i', v: current }])
+      // 화면에 고른 씬만 옮겨지고 부르지는 않는다
+      current = Number(args[0])
+      return tellScene(key(from))
+    }
+    const [, slot, what] =
+      address.match(/^\/-show\/showfile\/scene\/(\d{3})\/(name|hasdata)$/) ?? []
+    if (slot) {
+      const s = scenes.get(Number(slot))
+      return reply(address, what === 'name' ? texts(s?.name ?? '') : [{ t: 'i', v: s ? 1 : 0 }])
+    }
+    if ((address === '/load' || address === '/save') && args[0] === 'scene') {
+      sim.writes.push(address)
+      const n = Number(args[1])
+      const s = scenes.get(n)
+      if (address === '/save') scenes.set(n, { name: String(args[2]), values: new Map(values) })
+      else if (s) {
+        for (const [a, v] of s.values) values.set(a, v)
+        current = n
+        rebase()
+        tellScene(key(from))
+      }
+      const ok = address === '/save' || !!s
+      return reply(address, [...texts('scene'), { t: 'i', v: ok ? 1 : 0 }])
+    }
 
-    const current = values.get(address)
-    if (!current) return
-    if (args.length === 0) return reply(address, [current])
+    const now = values.get(address)
+    if (!now) return
+    if (args.length === 0) return reply(address, [now])
     sim.writes.push(address)
     const [v] = args
-    if (typeof v !== typeof current.v) return
-    values.set(address, { t: current.t, v } as OscArg)
+    if (typeof v !== typeof now.v) return
+    values.set(address, { t: now.t, v } as OscArg)
     notify(address, key(from)) // 보낸 쪽에는 알리지 않는다
     // 스테레오로 짝지은 버스는 한쪽을 바꾸면 다른 쪽도 따라간다
     const [, bus, leaf] = address.match(/^\/bus\/(\d\d)\/mix\/(fader|on)$/) ?? []

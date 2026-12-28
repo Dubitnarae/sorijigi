@@ -250,7 +250,8 @@ export function History() {
               {e.undone ? (
                 <small>되돌림</small>
               ) : (
-                !support && (
+                !support &&
+                e.items.length > 0 && (
                   <button onClick={() => (e.items.length > 1 ? undoAsked(e) : undo(e.id))}>
                     되돌리기
                   </button>

@@ -24,6 +24,7 @@ beforeEach(async () => {
     isClipping: () => false,
     isHot: () => false,
     isSilent: () => false,
+    slots: () => [],
     onLog: () => {},
   })
   await vi.waitFor(() => expect(client.status.phase).toBe('ready'), { timeout: 4000 })

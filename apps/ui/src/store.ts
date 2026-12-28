@@ -16,6 +16,7 @@ import {
   type Noted,
   type RemoteState,
   type Report,
+  type SceneAct,
   type ServerMessage,
   type Shared,
   type SupportState,
@@ -356,6 +357,7 @@ export async function undoAsked(e: LogEntry) {
   // 바뀔 값을 이미 보고 승인했으므로 또 묻지 않는다
   await undo(e.id, true)
 }
+export const runScene = (act: SceneAct) => confirmed((yes) => api.runScene(act, yes))
 export const applyProposal = (chatId: number, option: number, half: boolean) =>
   confirmed((yes) => api.applyProposal(chatId, option, half, yes))
 /** 실패하면 이유를 보여 주고 undefined */

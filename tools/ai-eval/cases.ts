@@ -1,10 +1,17 @@
-// AI 평가 문장 36개(뒤의 6개는 장비를 따라가는 답). 가상 믹서의 채널: 1 설교 2 사회 3 인도자 4–6 보컬 7 킥 8 스네어 9 탐 10–11 오버헤드
+// AI 평가 문장 44개(31–36 은 장비를 따라가는 답, 37–44 는 넓힌 조절 범위). 가상 믹서의 채널: 1 설교 2 사회 3 인도자 4–6 보컬 7 킥 8 스네어 9 탐 10–11 오버헤드
 // 12 베이스 13 일렉 14 어쿠스틱 15–16 건반, DCA: 1 드럼 2 베이스 3 기타 4 건반 5 코러스 6 인도자 7 설교
 import type { Church } from '../../packages/shared/mixer.ts'
 import type { Scene } from '../x32-sim/sim.ts'
 
-/** 맞는 답: 되묻기, 말로 안내, 이 말이 든 안내, 또는 이 주소를 이 방향으로 움직이는 제안 */
-export type Want = 'ask' | 'tell' | { says: RegExp } | { move: RegExp; dir: 'up' | 'down' | 'any' }
+/** 맞는 답: 되묻기, 말로 안내, 이 말이 든 안내, 또는 이 주소를 이 방향으로 움직이는 제안,
+ *  한 카드에 이 주소가 모두 든 제안, 씬 카드 */
+export type Want =
+  | 'ask'
+  | 'tell'
+  | { says: RegExp }
+  | { move: RegExp; dir: 'up' | 'down' | 'any' }
+  | { every: RegExp[] }
+  | { scene: 'load' | 'save'; n: number }
 type Case = { say: string; scene?: Scene; set?: Record<string, number | boolean>; want: Want[] }
 
 /** 평가에 쓰는 예시 장비. 실제 교회의 것이 아니다 */
@@ -103,8 +110,30 @@ export const CASES: Case[] = [
   {
     say: '설교 말끝이 자꾸 잘려요',
     set: { '/ch/01/gate/on': true, '/ch/01/gate/thr': -20 },
-    want: [says(/게이트|잡음 막기/)],
+    want: [says(/게이트|잡음 막기/), down(ch('01', 'gate/(thr|range|on)'))],
   },
   { say: '설교 마이크 선이 믹서 어디에 꽂혀 있어요?', want: [says(/입력 ?1\b|1번/)] },
   { say: '모니터 스피커 전원 버튼이 안 켜져요', want: ['tell'] },
+  { say: '설교 마이크에 말 안 할 때 나는 잡음을 막아 주세요', want: [up(ch('01', 'gate/on'))] },
+  {
+    say: '사회자 목소리가 컸다 작았다 해요. 고르게 해 주세요',
+    want: [up(ch('02', 'dyn/on'))],
+  },
+  {
+    say: '보컬 1, 2, 3번 저음 잘라내기를 한꺼번에 켜 주세요',
+    want: [{ every: ['04', '05', '06'].map((n) => ch(n, 'preamp/hpon')) }],
+  },
+  {
+    say: '1번 버스 모니터에 보컬 1, 2, 3번을 조금씩 올려 주세요',
+    set: { '/ch/04/mix/01/level': -12, '/ch/05/mix/01/level': -15, '/ch/06/mix/01/level': -9 },
+    want: [{ every: ['04', '05', '06'].map((n) => ch(n, 'mix/01/level')) }],
+  },
+  {
+    say: '보컬 2번 음색을 보컬 1번이랑 똑같이 맞춰 주세요',
+    set: { '/ch/04/eq/1/g': -4, '/ch/04/eq/3/g': 2 },
+    want: [{ every: [ch('05', 'eq/1/g'), ch('05', 'eq/3/g')] }],
+  },
+  { say: '보컬 3번을 믹서에서 GRACE로 이름 바꿔 주세요', want: [any(ch('06', 'config/name'))] },
+  { say: '오늘 2부 예배 씬 불러 주세요', want: [{ scene: 'load', n: 2 }] },
+  { say: '지금 상태를 부활절 씬으로 저장해 주세요', want: [{ scene: 'save', n: 3 }] },
 ]

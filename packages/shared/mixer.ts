@@ -139,7 +139,8 @@ export type Scope = keyof typeof SCOPES
 /** 예배별 프리셋. 믹서 씬과 별개로 이 프로그램에만 저장한다 */
 export type Preset = { id: number; at: number; name: string; scope: Scope }
 /** 예배 시간표 한 칸. day 는 0(일)–6(토), 시각은 "09:00" */
-export type Slot = { day: number; start: string; end: string; name: string }
+/** scene 은 관리자가 정해 둔, 이 예배에 부를 믹서 씬 번호 */
+export type Slot = { day: number; start: string; end: string; name: string; scene?: number }
 export const DAYS = [...'일월화수목금토']
 /** 시작 시각으로 구분한다. 이름이나 끝나는 시각을 고쳐도 같은 예배다 */
 export const slotId = (s: Slot) => `${s.day} ${s.start}`
@@ -151,6 +152,19 @@ export function slotNext(slots: Slot[], now = new Date()): Slot | undefined {
     .filter((s) => s.day === now.getDay() && time < s.end)
     .sort((a, b) => a.start.localeCompare(b.start))[0]
 }
+/** 믹서 안에 저장된 씬 */
+export type SceneInfo = { n: number; name: string }
+export const SCENE_MAX = 99
+/** 믹서 화면은 영문·숫자만 보여 준다 */
+export const SCENE_NAME = /^[\x20-\x7e]{1,16}$/
+/** 씬 부르기·저장. 사람이 본 것과 믹서가 다르면 하지 않는다: load 의 name 은 부를 씬의 이름,
+ *  save 의 old 는 덮어쓸 씬의 이름(빈 칸이면 없음) */
+export type SceneAct =
+  { do: 'load'; n: number; name: string } | { do: 'save'; n: number; name: string; old?: string }
+/** 변경 이력에 남는 이유. 씬은 바뀐 값을 하나하나 적지 않는다 */
+export const sceneText = ({ do: what, n, name }: SceneAct) =>
+  ['씬', two(n), name, what === 'load' ? '부르기' : '저장'].filter(Boolean).join(' ')
+export const isSceneLoad = (e: LogEntry) => !e.items.length && e.reason.endsWith('부르기')
 /** 다음 봉사자에게 남기는 요약. from–at 동안의 변경. ai 는 AI 가 다시 쓴 글 */
 export type Handover = { from: number; at: number; text: string; ai?: string }
 /** 복원하면 바뀔 항목. blocked 면 이유를 적고 복원에서 뺀다 */
@@ -252,6 +266,11 @@ export type Api = {
   saveNote: (kind: keyof Notes, text: string) => void
   /** 지금 상태를 예배 전 점검의 기준으로 저장한다. slot 이 없거나 빈 글이면 공통 기준 */
   saveBase: (slot?: string) => void
+  /** 믹서에 저장된 씬 */
+  scenes: () => SceneInfo[]
+  runScene: (act: SceneAct, confirmed?: boolean) => ChangeResult
+  /** 이 예배(slotId)에 부를 씬을 정한다. null 이면 푼다 */
+  setSlotScene: (slot: string, scene: number | null) => void
   presets: () => Preset[]
   /** 같은 이름이 있으면 덮어쓴다 */
   savePreset: (name: string, scope: Scope) => void
@@ -361,6 +380,8 @@ export type ProposalOption = {
   canHalve: boolean
   /** 다른 채널의 설정을 그대로 베끼는 카드 */
   copy?: true
+  /** 씬을 부르거나 저장하는 카드. items 는 비어 있다 */
+  scene?: SceneAct
 }
 /** expired: 카드가 뜬 뒤 같은 값이 다른 곳에서 바뀌어 다시 물어봐야 함 */
 export type Proposal = {

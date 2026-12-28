@@ -745,3 +745,25 @@ test('배우기: 카드가 만지는 모든 항목에 설명이 있다', () => {
   expect(titles('/config/mute/1')[0]).toContain('뮤트')
   expect(lessons(['/ch/04/mix/fader', '/bus/16/mix/fader'])).toHaveLength(1)
 })
+
+test('씬: 봉사자는 정해 둔 씬만 부르고, 예배마다 정하는 것은 관리자만 한다', async () => {
+  const helper = await volunteer()
+  await pc.call('saveSlots', [
+    { day: 0, start: '09:00', end: '10:00', name: '1부', scene: 1 },
+    { day: 0, start: '11:00', end: '12:00', name: '2부', scene: 500 },
+  ])
+  // 믹서에 없는 번호는 버린다
+  await vi.waitFor(() =>
+    expect(helper.seen.shared.slots.map((s) => s.scene)).toEqual([1, undefined]),
+  )
+  expect((await helper.call('setSlotScene', '0 11:00', 2)).error).toContain('관리자')
+  expect((await pc.call('setSlotScene', '0 13:00', 2)).error).toContain('없는 예배')
+  expect((await helper.call('scenes')).value).toContainEqual({ n: 2, name: 'SUNDAY 2' })
+  const load = (n: number) => ({ do: 'load', n, name: `SUNDAY ${n}` })
+  expect((await helper.call('runScene', load(2), true)).value).toMatchObject({ need: 'no' })
+  expect((await helper.call('runScene', load(1), true)).value.ok).toBe(true)
+  expect(sim.get(VOCAL)).toBeCloseTo(-5, 1)
+  expect((await helper.call('runScene', { do: 'erase', n: 1 })).error).toBeTruthy()
+  await pc.call('setSlotScene', '0 09:00', null)
+  expect(pc.seen.shared.slots[0]).not.toHaveProperty('scene')
+}, 15_000)

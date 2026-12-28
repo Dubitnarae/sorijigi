@@ -7,6 +7,7 @@ import {
   headampUsers,
   membersOf,
   SAY_MAX,
+  SCENE_MAX,
   SCOPES,
   TODO_MAX,
   two,
@@ -81,7 +82,11 @@ function checkSlots(slots: Slot[]): Slot[] {
       throw new Error(
         '끝나는 시각은 시작보다 늦어야 합니다. 자정을 넘기는 예배는 버튼으로 켜 주세요.',
       )
-    return { day: s.day, start: s.start, end: s.end, name: String(s.name ?? '').slice(0, 60) }
+    const scene = Number.isInteger(s.scene) && s.scene! >= 0 && s.scene! <= SCENE_MAX && s.scene
+    return {
+      ...{ day: s.day, start: s.start, end: s.end, name: String(s.name ?? '').slice(0, 60) },
+      ...(scene !== false && { scene }),
+    }
   })
 }
 

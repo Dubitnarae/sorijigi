@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { guessKind, two } from '../../../packages/shared/mixer.ts'
 import { CHECKS, gainStep, judge } from '../../../packages/shared/soundcheck.ts'
 import { Checklist, LastNext, Precheck } from './Precheck.tsx'
+import { Scenes } from './Scenes.tsx'
 import { useName } from './Mixer.tsx'
 import { change, onMeters, useStore } from './store.ts'
 
@@ -68,6 +69,7 @@ export function LineCheck() {
   return (
     <div className="page">
       <LastNext />
+      <Scenes />
       <Precheck />
       <Checklist />
       <h2>라인 체크</h2>
