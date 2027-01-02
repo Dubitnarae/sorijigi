@@ -15,6 +15,7 @@ import {
   PC_NAME,
   two,
   quickText,
+  RECORDING,
   SCENES,
   slotId,
   slotNext,
@@ -50,6 +51,7 @@ import type { IeumBy, IeumResult, IeumStatus } from '../../../../packages/shared
 import { Assistant, type Secret } from '../ai/assistant.ts'
 import type { Db } from '../db/db.ts'
 import { NO_LOG, scrub, type Log } from '../log.ts'
+import { NO_RECORD, type Recorder } from '../record.ts'
 import { ChangeEngine } from '../engine/engine.ts'
 import { X32Client } from '../mixer/client.ts'
 import { readScene } from '../mixer/scene.ts'
@@ -57,6 +59,7 @@ import { discover } from '../mixer/discover.ts'
 import { Analysis } from '../state/analysis.ts'
 import { config } from '../state/config.ts'
 import { baseIn, gainsOnly, precheck } from '../state/precheck.ts'
+import { argsOf, COPIES, keeper, SAVED } from '../state/recording.ts'
 import { ServiceMode } from '../state/service.ts'
 import { Sweeper } from '../state/sweep.ts'
 import { summarize } from '../state/summary.ts'
@@ -157,6 +160,10 @@ export type Options = {
   demo?: Sim
   switchDemo?: (on: boolean) => Promise<void>
   log?: Log
+  /** 상세 기록(docs/RECORD.md) */
+  record?: Recorder
+  /** 로그 수집을 켜고 끈다. 세 프로그램이 함께 쓰는 파일에 적는다 */
+  switchRecord?: (on: boolean, by: string) => Promise<void>
   uiDir: string
   port: number
   /** 개발 서버처럼 주소가 다른 화면을 허용할 때 */
@@ -183,11 +190,13 @@ export type Options = {
 }
 
 export async function startServer({
-  db,
-  appDb = db,
+  db: store,
+  appDb = store,
   demo,
   switchDemo,
   log = NO_LOG,
+  record = NO_RECORD,
+  switchRecord,
   uiDir,
   port,
   devOrigin,
@@ -204,6 +213,14 @@ export async function startServer({
   recheckMs,
   sweepPace,
 }: Options) {
+  const keep = keeper(record)
+  const db: Db = {
+    ...store,
+    setSetting(key, value) {
+      store.setSetting(key, value)
+      keep.setting(key, value)
+    },
+  }
   let client: X32Client | undefined
   let newStatus: MixerStatus | undefined
   let newValues: Values = {}
@@ -254,6 +271,7 @@ export async function startServer({
     db,
     appDb,
     log: log.add,
+    record: record.add,
     engine,
     client: () => client,
     analysis: () => analysis,
@@ -363,6 +381,7 @@ export async function startServer({
       : v
   }
   const broadcast = (msg: ServerMessage, to: (p: Peer) => boolean = () => true) => {
+    keep.message(msg)
     const text = JSON.stringify(msg)
     for (const p of peers)
       if (p.me && maySee(p.me, msg.t) && to(p) && p.ws.readyState === p.ws.OPEN) {
@@ -599,7 +618,10 @@ export async function startServer({
     if (!now?.key.ok(req.headers.authorization?.replace(/^Bearer /, '')))
       return reply(401, { error: '열쇠가 맞지 않거나 지원이 끝났습니다.' })
     try {
-      if (req.method !== 'POST') return reply(200, await supportReport(!now.names))
+      if (req.method !== 'POST') {
+        record.add('support-ask', { tool: 'report' })
+        return reply(200, await supportReport(!now.names))
+      }
       const parts: Buffer[] = []
       let size = 0
       for await (const part of req) {
@@ -610,10 +632,12 @@ export async function startServer({
       // 글을 받는 사이에 끝났을 수 있다
       if (support !== now) return reply(401, { error: '지원이 끝났습니다.' })
       if (tool === 'say') {
+        record.add('support-ask', { tool, input })
         assistant.say('ai', SUPPORT_NAME, input.text)
         return reply(200, { result: '보냈습니다.' })
       }
       const r = await assistant.support({ id: '', name: String(tool), input }, !now.names)
+      record.add('support-ask', { tool, input, answer: r })
       reply(r.error ? 400 : 200, { [r.error ? 'error' : 'result']: parsed(r.text) })
     } catch (e) {
       reply(400, { error: (e as Error).message })
@@ -690,9 +714,14 @@ export async function startServer({
     newValues = {}
     offlineSince = performance.now()
     client = new X32Client(host, mixerPort)
+    keep.newMixer()
+    keep.set({ status: client.status })
+    client.on('other', (address, args) => keep.set({ [`other${address}`]: args }))
+    client.on('sent', (address, args) => record.add('sent', { address, args }))
     let first = true
     let phase = ''
     client.on('status', (s) => {
+      keep.set({ status: s })
       if (s.phase !== phase) {
         phase = s.phase
         const { model, firmware, missing } = s
@@ -706,11 +735,13 @@ export async function startServer({
       engine.takeSnapshot('앱을 시작할 때', true)
     })
     analysis = new Analysis()
-    client.on('meters', (frame) => {
+    client.on('meters', (frame, blob) => {
+      keep.meters(frame, blob)
       if (!sweep.take(frame)) analysis.add(frame)
       newMeters = true
     })
     client.on('change', (v) => {
+      keep.set(v)
       Object.assign(newValues, v)
       assistant.changed(v)
       sweep.changed(v)
@@ -723,6 +754,7 @@ export async function startServer({
   async function refind() {
     const before = client
     const mixers = await find()
+    keep.set({ found: mixers })
     // 찾는 사이 사람이 연결했거나 저절로 돌아왔으면 그대로 둔다
     if (closed || client !== before || (client && client.status.phase !== 'offline')) return
     if (mixers.length === 1 && mixers[0].ip !== client?.status.host) connect(mixers[0].ip)
@@ -777,6 +809,10 @@ export async function startServer({
     )
     broadcast({ t: 'shared', shared: shared() })
   }
+  const recording = (): Shared['record'] => {
+    const { on, error } = record.state()
+    return !on ? 'off' : error ? 'fail' : 'on'
+  }
   const shared = (): Shared => {
     const { items, ...notes } = prep()
     return {
@@ -784,6 +820,7 @@ export async function startServer({
       ending: service.ending(),
       support: !!support?.tunnel,
       viewOnly: engine.viewOnly,
+      record: recording(),
       demo: demo?.scene ?? null,
       slots: settings.slots(),
       strips: settings.strips(),
@@ -886,6 +923,7 @@ export async function startServer({
       metrics: [
         meter('main', '메인 소리', 'main/1'),
         ...(air ? [meter('air', '방송으로 가는 소리', air.id.replace('/0', '/'))] : []),
+        { id: 'record', label: '로그 수집', value: RECORDING[recording()] },
       ],
       alerts: list,
       actions: [
@@ -1054,6 +1092,11 @@ export async function startServer({
       if (on === true) sweep.stop('보기만 하는 상태가 되어 멈췄습니다.')
       db.setSetting('viewOnly', engine.viewOnly ? 'on' : 'off')
       broadcast({ t: 'shared', shared: shared() })
+    },
+    setRecording(who, on) {
+      adminOnly(who)
+      if (!switchRecord) throw new Error('여기서는 로그 수집을 쓸 수 없습니다.')
+      return switchRecord(on === true, `소리지기 · ${who.name}`) as unknown as void
     },
     setDemo(who, on) {
       pcOnly(who)
@@ -1268,22 +1311,34 @@ export async function startServer({
     },
   }
 
+  /** 믹서 값 말고 화면에 필요한 것 모두 */
+  const rest = (): ServerMessage[] => [
+    { t: 'shared', shared: shared() },
+    { t: 'alerts', alerts },
+    { t: 'sweep', sweep: sweep.state },
+    { t: 'chat', chat: assistant.chat() },
+    { t: 'reports', reports },
+    { t: 'remote', remote: remoteState() },
+    updateState(),
+    { t: 'support', support: supportState() },
+  ]
+  const keepPeers = () =>
+    keep.set({ peers: [...peers].map(({ ip, me, outside }) => ({ ip, ...me, outside })) })
+  let presetsTold = ''
+  /** 프리셋의 내용은 커서 값이 아니라 일로 적는다: 처음, 목록이 바뀔 때, 날이 바뀔 때, 기록을 다시 켤 때 */
+  function keepSaved() {
+    const presets = settings.presets()
+    keep.set({ presets, snapshots: engine.snapshots() })
+    const now = record.state().on ? `${today()} ${JSON.stringify(presets)}` : ''
+    if (now && now !== presetsTold) record.add('presets', JSON.parse(settings.exportAll()).presets)
+    presetsTold = now
+  }
   /** 누구인지 정해졌으니 화면에 필요한 것을 모두 보낸다 */
   function welcome(peer: Peer, me: Me, session?: Session) {
     peer.me = me
     peer.session = session
-    const first: ServerMessage[] = [
-      { t: 'me', me, version },
-      fullState(),
-      { t: 'shared', shared: shared() },
-      { t: 'alerts', alerts },
-      { t: 'sweep', sweep: sweep.state },
-      { t: 'chat', chat: assistant.chat() },
-      { t: 'reports', reports },
-      { t: 'remote', remote: remoteState() },
-      updateState(),
-      { t: 'support', support: supportState() },
-    ]
+    keepPeers()
+    const first: ServerMessage[] = [{ t: 'me', me, version }, fullState(), ...rest()]
     for (const m of first) if (maySee(me, m.t)) send(peer.ws, forPeer(me, m))
     if (!session) return
     send(peer.ws, { t: 'noted', noted: notedFor(session) })
@@ -1339,11 +1394,14 @@ export async function startServer({
     )
   }
 
+  let calls = 0
   function serve(peer: Peer) {
     const { ws } = peer
     peers.add(peer)
+    keepPeers()
     ws.on('close', () => {
       peers.delete(peer)
+      keepPeers()
       if (peer.session) {
         peer.session.seen = Date.now()
         tellRemote()
@@ -1359,8 +1417,22 @@ export async function startServer({
         return
       }
       if (typeof msg?.id !== 'number') return
+      // 들어오기 전의 것에는 PIN 이나 열쇠가 있고 누구나 보낼 수 있어, 무엇을 했는지만 적는다
+      const { me, ip } = peer
+      const n = ++calls
+      const known = me && (msg.name === 'change' || Object.hasOwn(api, String(msg.name)))
+      record.add('call', {
+        n,
+        name: String(msg.name).slice(0, 40),
+        args: known && Array.isArray(msg.args) ? argsOf(msg.name, msg.args) : undefined,
+        who: me?.name,
+        role: me?.role,
+        ip,
+        late: typeof msg.beat === 'number' ? beat - msg.beat : undefined,
+      })
       try {
         const value = await run(peer, msg)
+        record.add('reply', { n, value: me && !COPIES.has(msg.name) ? value : undefined })
         tellChat() // 답보다 먼저 보내야 답을 받았을 때 대화가 바뀌어 있다
         send(ws, { t: 'reply', id: msg.id, value: forPeer(peer.me, value) })
         const who = peer.me?.name
@@ -1370,6 +1442,7 @@ export async function startServer({
         if (r?.ok === false) log.add('refused', { name: msg.name, who, text: r.text })
       } catch (e) {
         tellChat()
+        record.add('reply', { n, error: scrub((e as Error).message) })
         const name = String(msg.name).slice(0, 40)
         log.add('error', { name, who: peer.me?.name, error: scrub((e as Error).message) })
         send(ws, { t: 'reply', id: msg.id, error: (e as Error).message })
@@ -1383,9 +1456,13 @@ export async function startServer({
   })
 
   let beat = 0
+  let recorded = recording()
   const beatTimer = setInterval(() => {
     beat++
     for (const p of peers) send(p.ws, { t: 'beat', n: beat })
+    if (recorded === recording()) return
+    recorded = recording()
+    broadcast({ t: 'shared', shared: shared() })
   }, BEAT_MS)
   const flush = setInterval(() => {
     tellChat()
@@ -1426,6 +1503,7 @@ export async function startServer({
       .strips()
       .filter((s) => s.kind === '방송 송출')
       .map((s) => s.id.replace('/0', '/'))
+    keep.set({ feedback: analysis.feedback() })
     const next = client?.status.phase === 'offline' ? [] : analysis.alerts(ids)
     if (JSON.stringify(next) === JSON.stringify(alerts)) return
     alerts = next
@@ -1442,6 +1520,7 @@ export async function startServer({
   let ending = service.ending()
   const slotTimer = setInterval(() => {
     service.tick()
+    keepSaved()
     if (day === today() && ending === service.ending()) return
     day = today()
     ending = service.ending()
@@ -1453,6 +1532,9 @@ export async function startServer({
   }, REFIND_MS)
   let closed = false
 
+  for (const key of SAVED) keep.setting(key, db.getSetting(key))
+  for (const m of rest()) keep.message(m)
+  keepSaved()
   const saved = db.getSetting('mixerIp')
   if (saved) connect(saved)
   else void refind()
@@ -1466,7 +1548,12 @@ export async function startServer({
     (await openIeum({
       ...ieum,
       ...{ version, ui: `${url}/` },
-      ...{ status: ieumStatus, run: ieumRun, journal: ieumJournal, fail: ieumFail },
+      status() {
+        const now = ieumStatus()
+        keep.set({ 'ieum/status': now })
+        return now
+      },
+      ...{ run: ieumRun, journal: ieumJournal, fail: ieumFail, record: record.add },
     }).catch((e) => void ieumFail(e)))
 
   return {
@@ -1476,6 +1563,8 @@ export async function startServer({
     devices: () => new Set([...peers].flatMap((p) => p.session ?? [])).size,
     remoteOn: () => !!remote,
     remoteURL: () => remote && `http://127.0.0.1:${remote.port}`,
+    /** 닫은 뒤 다른 서버가 같은 기록에 이어 적기 전에 */
+    forget: () => keep.end(),
     close() {
       closed = true
       gate?.close()

@@ -335,6 +335,8 @@ export type Api = {
   /** 곧 꺼질 예배 모드를 15분 늦춘다 */
   extendService: () => void
   setViewOnly: (on: boolean) => void
+  /** 로그 수집을 켜고 끈다. 이음길과 빛길도 함께 바뀌고, 몇 초 뒤에 반영된다 */
+  setRecording: (on: boolean) => void
   /** 가상 믹서로 바꾸거나 실제로 돌아온다. 곧 서버가 다시 열린다 */
   setDemo: (on: boolean) => void
   setScene: (scene: Scene) => void
@@ -472,6 +474,8 @@ export type ChatItem = {
 }
 /** step: 답을 기다리는 동안 지금 무엇을 하는지 */
 export type Chat = { items: ChatItem[]; busy: boolean; step?: string; spent: number }
+/** 로그 수집(상세 기록)의 상태 */
+export const RECORDING = { on: '기록 중', off: '꺼짐', fail: '쓰지 못함' }
 export type Shared = {
   /** 예배 모드 */
   service: boolean
@@ -479,6 +483,8 @@ export type Shared = {
   ending: boolean
   /** 보기만: 누구도 이 프로그램으로 믹서를 바꿀 수 없다 */
   viewOnly: boolean
+  /** 로그 수집 */
+  record: keyof typeof RECORDING
   /** 원격 지원 중: 개발자가 인터넷으로 볼 수 있다 */
   support: boolean
   /** 데모 모드면 흉내 내는 상황, 아니면 null */

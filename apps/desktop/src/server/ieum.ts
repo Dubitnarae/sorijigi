@@ -31,6 +31,8 @@ type Options = IeumPlace & {
   run: (action: string, by: IeumBy) => Promise<IeumResult>
   journal: (from: number, to: number) => { at: number; text: string; ok: boolean }[]
   fail: (e: unknown) => void
+  /** 상세 기록 */
+  record: (kind: 'ieum', data: unknown) => void
 }
 
 const no = (text: string): IeumResult => ({ ok: false, need: 'no', text })
@@ -49,14 +51,16 @@ export async function openIeum(o: Options) {
     return given.length === right.length && timingSafeEqual(given, right)
   }
 
-  async function runBody(req: IncomingMessage) {
+  async function runBody(req: IncomingMessage, heard: (body: unknown) => void) {
     const parts: Buffer[] = []
     let size = 0
     for await (const part of req) {
       parts.push(part)
       if ((size += part.length) > BODY) return
     }
-    const { action, by: rawBy } = JSON.parse(Buffer.concat(parts).toString('utf8')) ?? {}
+    const body = JSON.parse(Buffer.concat(parts).toString('utf8')) ?? {}
+    heard(body)
+    const { action, by: rawBy } = body
     const by = byOf(rawBy)
     const found = o.status().actions.find((a) => a.id === action)
     if (!found || !by) return no('모르는 동작입니다.')
@@ -66,14 +70,19 @@ export async function openIeum(o: Options) {
     return o.run(found.id, by).catch((e: Error) => no(e.message))
   }
   async function answer(req: IncomingMessage, res: ServerResponse) {
-    const reply = (code: number, body: unknown) =>
-      void res
+    let asked: unknown
+    const reply = (code: number, body: unknown) => {
+      // 상태는 ieum/status 로 바뀔 때만 적는다
+      if (code !== 200 || !req.url?.endsWith('/status'))
+        o.record('ieum', { what: `${req.method} ${req.url}`.slice(0, 200), asked, code, body })
+      res
         .writeHead(code, {
           'content-type': 'application/json; charset=utf-8',
           // 다 읽지 않은 긴 글이 이어서 오지 않게
           ...(code === 413 && { connection: 'close' }),
         })
         .end(JSON.stringify(body))
+    }
     // 브라우저의 웹페이지가 보낸 것과, 남의 이름 주소가 이 PC 를 가리키게 꾸민 것은 받지 않는다
     if (req.headers.origin !== undefined || req.headers.host !== host)
       return reply(403, { error: '이음길만 쓰는 창구입니다.' })
@@ -89,7 +98,7 @@ export async function openIeum(o: Options) {
         return reply(200, o.journal(from, to))
       }
       if (what !== 'POST /ieum/v1/run') return reply(404, { error: '없는 주소입니다.' })
-      const result = await runBody(req)
+      const result = await runBody(req, (body) => (asked = body))
       if (result) reply(200, result)
       else reply(413, { error: '너무 깁니다.' })
     } catch (e) {

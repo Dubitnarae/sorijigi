@@ -74,6 +74,7 @@ let store: Store = {
     ending: false,
     support: false,
     viewOnly: false,
+    record: 'off',
     demo: null,
     slots: [],
     strips: [],

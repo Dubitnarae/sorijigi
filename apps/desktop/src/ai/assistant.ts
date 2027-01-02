@@ -28,6 +28,7 @@ import {
 import { stripName } from '../../../../packages/shared/labels.ts'
 import type { Db } from '../db/db.ts'
 import { scrub, type Log } from '../log.ts'
+import type { Recorder } from '../record.ts'
 import type { ChangeEngine } from '../engine/engine.ts'
 import { looksSame } from '../mixer/params.ts'
 import { halfway } from '../engine/rules.ts'
@@ -106,6 +107,8 @@ type Deps = {
   /** 키·모델·쓴 요금. 데모 모드에서도 실제 것을 쓴다 */
   appDb: Db
   log: Log['add']
+  /** 상세 기록: AI 에 보낸 글과 받은 답 */
+  record: Recorder['add']
   engine: ChangeEngine
   client: () => X32Client | undefined
   analysis: () => Analysis
@@ -247,7 +250,7 @@ export class Assistant {
     { provider, model, price }: AiSlot,
     ask: Omit<Parameters<(typeof ADAPTERS)[Provider]['start']>[0], 'key' | 'model' | 'baseURL'>,
   ) {
-    const { baseURL, appDb, log } = this.#d
+    const { baseURL, appDb, log, record } = this.#d
     const next = ADAPTERS[provider].start({ ...ask, key: this.#key(provider), model, baseURL })
     return async (results?: Result[]): Promise<Reply> => {
       const free = price[0] === 0 && price[1] === 0
@@ -255,6 +258,8 @@ export class Assistant {
         throw new SkipError(
           '이번 달 AI 요금 한도를 다 썼습니다. 설정에서 한도를 올리거나 직접 조작해 주세요.',
         )
+      const sent = results ? { results } : { system: ask.system, history: ask.history }
+      record('ai-ask', { provider, model, ...sent })
       const start = performance.now()
       const seconds = () => +((performance.now() - start) / 1000).toFixed(1)
       const r = await next(results).catch((e) => {
@@ -263,6 +268,7 @@ export class Assistant {
         throw e
       })
       log('ai', { provider, model, seconds: seconds(), ...r.usage, stop: r.stop })
+      record('ai-answer', { provider, model, seconds: seconds(), ...r })
       const cost = (r.usage.input * price[0] + r.usage.output * price[1]) / 1e6
       appDb.sql
         .prepare(

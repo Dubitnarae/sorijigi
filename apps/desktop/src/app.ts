@@ -68,6 +68,7 @@ export async function startApp(
       const next = on ? await makeDemo(db) : undefined
       const port = Number(new URL(server.url).port)
       server.close()
+      server.forget()
       demo?.sim.close()
       demo?.db.close()
       demo = next
@@ -87,6 +88,7 @@ export async function startApp(
     inService: () => server.inService(),
     devices: () => server.devices(),
     remoteOn: () => server.remoteOn(),
+    remoteURL: () => server.remoteURL(),
     close() {
       closed = true
       server.close()

@@ -28,5 +28,15 @@ export function readMeters(n: number, blob: Buffer): Frame | undefined {
     return { kind: 'outputs', bus: take(0, 16), mtx: take(16, 6), main: take(22, 2) }
 }
 
+/** 화면에는 쓰지 않는 나머지(dB). 입력은 게이트 32·컴프레서 32 가 줄이는 양, 출력은 모노의 크기와
+ *  버스 16·매트릭스 6·메인·모노의 컴프레서가 줄이는 양. 짧은 묶음이면 있는 만큼만 */
+export function readRest(kind: Frame['kind'], blob: Buffer): number[] {
+  const [from, count] = { inputs: [32, 64], outputs: [24, 25], rta: [0, 0] }[kind]
+  const has = Math.min(count, Math.floor((blob.length - 4) / 4) - from)
+  return Array.from({ length: Math.max(0, has) }, (_, i) =>
+    toDb(blob.readFloatLE(4 + (from + i) * 4)),
+  )
+}
+
 /** RTA 칸의 가운데 주파수(20 Hz–20 kHz 를 로그로 100칸) */
 export const bandHz = (i: number) => 20 * 1000 ** (i / 99)

@@ -6,7 +6,9 @@ import { askBeforeClose } from './close.ts'
 import { backup, openSafe } from './db/db.ts'
 import { startApp } from './app.ts'
 import { openLog, scrub } from './log.ts'
+import { openRecord, writeSwitch } from './record.ts'
 import { tunnelWith } from './server/support.ts'
+import { logTo } from './state/recording.ts'
 import { createUpdater } from './updater.ts'
 
 const PORT = 8932
@@ -14,6 +16,7 @@ const BACKUP_AFTER_MS = 60_000
 const HOUR_MS = 3_600_000
 const POWER_MS = 10_000
 const RELOAD_MS = 60_000
+const FAIL_MS = 60_000
 
 app.setAppUserModelId('com.dubitnarae.sorijigi')
 // 두 번 켜면 두 프로그램이 같은 믹서를 다루게 되므로 하나만 허용한다
@@ -25,7 +28,27 @@ else {
     win?.focus()
   })
   app.on('window-all-closed', () => app.quit())
-  const log = openLog(join(app.getPath('userData'), 'logs'))
+  const logs = join(app.getPath('userData'), 'logs')
+  // 이음길·빛길과 함께 쓰는 폴더
+  const shared = join(app.getPath('appData'), 'ieum')
+  const basic = openLog(logs)
+  let failedAt = -Infinity
+  const record = openRecord({
+    folder: join(logs, 'detail'),
+    shared,
+    app: '소리지기',
+    version: app.getVersion(),
+    fail(e) {
+      // 디스크가 찬 동안 같은 오류가 기본 로그의 하루 몫을 다 쓰지 않게 한다
+      if (performance.now() - failedAt < FAIL_MS) return
+      failedAt = performance.now()
+      basic.add('record-fail', { error: scrub(e) })
+    },
+    switched: (now) => basic.add('record', now),
+  })
+  // will-quit 에서 서버와 DB 를 닫은 뒤라 마지막 일까지 남는다
+  app.on('quit', () => record.close())
+  const log = logTo(basic, record)
   const trouble = (kind: string, e: unknown) =>
     log.add(kind, { error: scrub((e as Error)?.stack ?? e) })
   // 적기만 하고, 죽을지 말지는 원래대로 둔다
@@ -44,6 +67,8 @@ else {
       const options = {
         db,
         log,
+        record,
+        switchRecord: (on: boolean, by: string) => writeSwitch(shared, on, by),
         uiDir: join(import.meta.dirname, '../renderer'),
         port: PORT,
         devOrigin: dev && new URL(dev).origin,
@@ -51,7 +76,7 @@ else {
         version: app.getVersion(),
         // 이음길(방송실 통합 관제)이 이 폴더를 보고 붙는다
         ieum: {
-          folder: join(app.getPath('appData'), 'ieum', 'links'),
+          folder: join(shared, 'links'),
           exe: app.isPackaged ? process.execPath : '',
         },
         openTunnel: tunnelWith(

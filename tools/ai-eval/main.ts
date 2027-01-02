@@ -88,6 +88,7 @@ for (let n = 0; n < asked.length; n++) {
     db,
     appDb: db,
     log: () => {},
+    record: () => {},
     engine,
     client: () => client,
     analysis: () => analysis,

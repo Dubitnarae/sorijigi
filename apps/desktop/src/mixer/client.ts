@@ -53,7 +53,12 @@ const scene = (n: number): OscArg[] => [
 export class X32Client extends EventEmitter<{
   status: [MixerStatus]
   change: [Values]
-  meters: [Frame]
+  /** 뒤의 것은 받은 그대로의 묶음 */
+  meters: [Frame, Buffer]
+  /** 값으로 다루지 않는 알림과 물어본 답. 기록에만 쓴다 */
+  other: [string, unknown[]]
+  /** 믹서에 보낸 쓰기. 기록에만 쓴다 */
+  sent: [string, unknown[]]
 }> {
   readonly values = new Map<string, Value>()
   status: MixerStatus
@@ -118,6 +123,12 @@ export class X32Client extends EventEmitter<{
     if (this.#closed) return
     // 랜선이 빠졌을 때의 오류는 무시한다(끊김은 DEAD_MS 로 판단)
     this.#sock.send(encode(address, args), this.port, this.status.host, () => {})
+    if (args.length && !READS.includes(address))
+      this.emit(
+        'sent',
+        address,
+        args.map((a) => a.v),
+      )
   }
 
   /** 값 하나를 믹서에 지금 물어본다. 답이 없으면 오류 */
@@ -326,6 +337,7 @@ export class X32Client extends EventEmitter<{
   receive({ address, args }: OscMessage) {
     this.#heard = performance.now()
     if (address === '/info') {
+      this.emit('other', address, args)
       if (this.status.phase !== 'offline') return
       this.status = { ...this.status, model: String(args[2]), firmware: String(args[3]) }
       return this.#sync()
@@ -337,7 +349,7 @@ export class X32Client extends EventEmitter<{
       const frame = readMeters(Number(meter[1]), args[0])
       if (!frame) return
       this.#meterAt.set(Number(meter[1]), this.#heard)
-      this.emit('meters', frame)
+      this.emit('meters', frame, args[0])
     } else if (address === 'node' || address === '/node') {
       const r = parseNode(String(args[0]))
       if (!r) return
@@ -353,15 +365,17 @@ export class X32Client extends EventEmitter<{
       if (this.#asked.delete(r.node)) this.#pump()
     } else if (this.#asking.has(address)) {
       // 물어본 답이다. 씬을 불렀다는 알림과 주소가 같아서 먼저 가른다
+      this.emit('other', address, args)
       const waiting = this.#asking.get(address)!
       this.#asking.delete(address)
       for (const done of waiting) done(args)
     } else if (address === SCENE) {
+      this.emit('other', address, args)
       // 씬을 부르면 알림이 한꺼번에 쏟아져 빠질 수 있다
       this.#sync()
     } else {
       const value = readLeaf(address, args[0])
-      if (value === undefined) return
+      if (value === undefined) return void this.emit('other', address, args)
       this.#apply([[address, value]])
       const waiting = this.#waiters.get(address)
       this.#waiters.delete(address)

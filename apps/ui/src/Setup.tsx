@@ -4,6 +4,7 @@ import {
   CONTACT_MAX,
   guessKind,
   KINDS,
+  RECORDING,
   two,
   type Limits,
   type StripInfo,
@@ -311,6 +312,39 @@ function LogExport() {
   )
 }
 
+/** 예배 때의 상태를 나중에 되살리려고 늘 적는 상세 기록 */
+function Recording() {
+  const now = useStore((s) => s.shared.record)
+  const admin = useStore((s) => s.me?.role === 'admin')
+  const on = now !== 'off'
+  return (
+    <section className="card">
+      <h3>로그 수집</h3>
+      <p className="dim">
+        켜져 있는 동안 믹서 값, 소리 크기, 누른 버튼, AI 대화를 모두 이 컴퓨터에 적어 둡니다. 나중에
+        그때의 상태를 되살려 문제를 찾는 데 씁니다. 90일이 지나거나 2GB를 넘으면 오래된 날부터
+        지웁니다. 소리는 녹음하지 않고, API 키와 PIN은 적지 않습니다. 같은 컴퓨터의 이음길과 빛길도
+        함께 켜지고 꺼집니다.
+      </p>
+      <p className={now === 'fail' ? 'warn' : ''}>
+        지금: {RECORDING[now]}
+        {now === 'fail' && '. 디스크에 빈 자리가 있는지 확인해 주세요.'}
+      </p>
+      {admin && (
+        <button
+          aria-pressed={on}
+          onClick={async () => {
+            if ((await tryCall(api.setRecording(!on).then(() => true))) === true)
+              toast('몇 초 뒤에 바뀝니다.')
+          }}
+        >
+          {on ? '로그 수집 끄기' : '로그 수집 켜기'}
+        </button>
+      )}
+    </section>
+  )
+}
+
 /** 처음 도입할 때나 구경시킬 때: 값과 레벨은 보이지만 아무도 믹서를 바꾸지 못한다 */
 function ViewOnly() {
   const on = useStore((s) => s.shared.viewOnly)
@@ -345,6 +379,7 @@ export function Settings({ connect }: { connect: React.ReactNode }) {
         <Remote />
         <Backup />
         <LogExport />
+        <Recording />
         {connect}
       </div>
     </div>
