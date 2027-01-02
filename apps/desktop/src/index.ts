@@ -120,6 +120,8 @@ else {
         win?.webContents.reload()
       })
       win.on('unresponsive', () => log.add('window-stuck'))
+      // 켜 둔 채 Windows 를 끄면 quit 가 오지 않는다
+      win.on('session-end', () => record.close())
       const page = dev ?? server.url
       const guide = new URL('/guide.html', page).href
       win.webContents.setWindowOpenHandler(({ url }) => {
